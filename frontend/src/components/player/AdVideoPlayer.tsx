@@ -75,7 +75,7 @@ if (Platform.OS !== 'web') {
     const { useVideoPlayer, VideoView } = require('expo-video');
 
     NativeAdPlayer = ({ videoUrl, onEnded, onError, contentFit = 'contain', style }) => {
-      const player = useVideoPlayer(videoUrl, (p) => {
+      const player = useVideoPlayer(videoUrl, (p: any) => {
         p.loop = false;
         try {
           p.play();

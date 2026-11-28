@@ -592,6 +592,15 @@ export function PlayerScreen(): React.JSX.Element {
 
   const playerRef = useRef<TVPlayerHandle | null>(null);
 
+  // حالة التحميل والأخطاء وعرض الواجهة (يتم تعريفها مبكراً لمنع أخطاء TDZ)
+  const [isBuffering, setIsBuffering] = useState<boolean>(true);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [showBufferingOverlay, setShowBufferingOverlay] = useState<boolean>(false);
+  const bufferingDebounceTimerRef = useRef<any>(null);
+  const [retryKey, setRetryKey] = useState<number>(0);
+  const [showOverlay, setShowOverlay] = useState<boolean>(true);
+  const streamTimeoutRef = useRef<any>(null);
+
   const showOsd = useCallback((message: string, icon?: string) => {
     if (osdToastTimerRef.current) {
       clearTimeout(osdToastTimerRef.current);
@@ -661,7 +670,7 @@ export function PlayerScreen(): React.JSX.Element {
 
   // تشغيل إعلان ذكي مع مؤقت تنازلي ومراقب أمان وطلب تسجيل المشاهدة
   const triggerAd = useCallback((rule: SimulatedAdRule, onResume: () => void) => {
-    if (!rule || !rule.videoUrl) {
+    if (!isSimulated247 || !rule || !rule.videoUrl) {
       onResume();
       return;
     }
@@ -695,11 +704,11 @@ export function PlayerScreen(): React.JSX.Element {
 
   // دالة مساعدة للبحث عن قاعدة إعلانات مفعّلة لنوع معين
   const findAdRule = useCallback((type: 'EPISODE_COUNT' | 'TIME_INTERVAL'): SimulatedAdRule | null => {
-    if (!channelData?.adRules || !Array.isArray(channelData.adRules) || channelData.adRules.length === 0) {
+    if (!isSimulated247 || !channelData?.adRules || !Array.isArray(channelData.adRules) || channelData.adRules.length === 0) {
       return null;
     }
     return channelData.adRules.find((r) => r.triggerType === type && r.triggerValue > 0) || null;
-  }, [channelData?.adRules]);
+  }, [isSimulated247, channelData?.adRules]);
 
   // مراقبة وقت المشاهدة لقواعد TIME_INTERVAL
   useEffect(() => {
@@ -824,11 +833,6 @@ export function PlayerScreen(): React.JSX.Element {
     return url;
   }, [isSimulated247, virtualLivePos, liveChannel, channelSources, activeSourceIndex, rawStreamUrl]);
 
-  const [isBuffering, setIsBuffering] = useState<boolean>(true);
-  const [playbackError, setPlaybackError] = useState<string | null>(null);
-  const [showBufferingOverlay, setShowBufferingOverlay] = useState<boolean>(false);
-  const bufferingDebounceTimerRef = useRef<any>(null);
-
   // فترة سماح (Grace Period) مدتها 1800ms قبل إظهار شاشة المزامنة / التحميل لمنع الوميض عند التبديل السريع
   useEffect(() => {
     if (bufferingDebounceTimerRef.current) {
@@ -852,12 +856,7 @@ export function PlayerScreen(): React.JSX.Element {
     };
   }, [isBuffering, playbackError, currentStreamUrl]);
 
-  const [retryKey, setRetryKey] = useState<number>(0);
-  const [showOverlay, setShowOverlay] = useState<boolean>(true);
-
   // مؤقت مهلة الانتظار (15 ثانية) لبدء البث المباشر على الشاشة
-  const streamTimeoutRef = useRef<any>(null);
-
   useEffect(() => {
     if (streamTimeoutRef.current) {
       clearTimeout(streamTimeoutRef.current);
@@ -1123,8 +1122,8 @@ export function PlayerScreen(): React.JSX.Element {
   // إدارة التنقل الموحد بالريموت كنترول ولوحة المفاتيح عبر useTVRemoteNavigation
   useTVRemoteNavigation({
     onBack: () => {
-      // 0. الخروج الفوري عند تشغيل إعلان
-      if (isAdPlaying) {
+      // 0. الخروج الفوري عند تشغيل إعلان في قنوات بث 24/7
+      if (isSimulated247 && isAdPlaying) {
         finishAd();
         handleGoBack();
         return true;
@@ -1413,7 +1412,7 @@ export function PlayerScreen(): React.JSX.Element {
         <View
           style={[
             StyleSheet.absoluteFillObject,
-            isAdPlaying && { opacity: 0, pointerEvents: 'none' },
+            isSimulated247 && isAdPlaying && { opacity: 0, pointerEvents: 'none' },
           ]}
         >
           <TVPlayer
@@ -1437,8 +1436,8 @@ export function PlayerScreen(): React.JSX.Element {
         </View>
       ) : null}
 
-      {/* مشغل الإعلانات الذكي بطبقة علوية دون unmount لمشغل يوتيوب */}
-      {isAdPlaying && activeAd && (
+      {/* مشغل الإعلانات الذكي لقنوات بث 24/7 حصراً بطبقة علوية دون unmount لمشغل يوتيوب */}
+      {isSimulated247 && isAdPlaying && activeAd && (
         <View style={styles.adOverlayContainer} pointerEvents="box-none">
           <AdVideoPlayer
             videoUrl={activeAd.rule.videoUrl}
@@ -1466,7 +1465,7 @@ export function PlayerScreen(): React.JSX.Element {
       )}
 
       {/* 2. طبقة حساسة للنقر لاستعادة الواجهة عند اختفائها وفتح قائمة القنوات بالريموت */}
-      {!showSideMenu && !playbackError && !showQualityModal && !isAdPlaying && (
+      {!showSideMenu && !playbackError && !showQualityModal && !(isSimulated247 && isAdPlaying) && (
         <Pressable
           hasTVPreferredFocus={!showSideMenu && !playbackError}
           focusable={true}
@@ -2568,7 +2567,7 @@ export function PlayerScreen(): React.JSX.Element {
 
       {/* 7. شريط التحكم السفلي المخصص لريموت التلفاز واللمس */}
       <TVPlayerControls
-        visible={showOverlay && !playbackError && !showSideMenu && !isAdPlaying}
+        visible={showOverlay && !playbackError && !showSideMenu && !(isSimulated247 && isAdPlaying)}
         isEmbed={isEmbed}
         playbackState={playbackState}
         focusedTarget={focusedControlSection === 'bottom' ? focusedBottomTarget : null}
@@ -2625,7 +2624,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   adOverlayContainer: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 90,
   },
   adBadgeContainer: {
