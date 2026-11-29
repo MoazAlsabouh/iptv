@@ -99,7 +99,7 @@ export function PlayerScreen(): React.JSX.Element {
     const cached = getActiveSimulatedChannel(channelId);
     if (cached && Array.isArray(cached.episodes) && cached.episodes.length > 0) {
       setChannelData(cached);
-      const cAt = cached.createdAt || cached.created_at || (params.createdAt ? decodeURIComponent(params.createdAt) : null);
+      const cAt = cached.createdAt || (cached as any).created_at || (params.createdAt ? decodeURIComponent(params.createdAt) : null);
       if (cAt) setChannelCreatedAt(cAt);
       setSimulatedEpisodes(cached.episodes);
       setVirtualLivePos(getVirtualLivePosition(cached.episodes, cAt));
@@ -159,11 +159,13 @@ export function PlayerScreen(): React.JSX.Element {
 
   const rawStreamUrl = useMemo(() => {
     if (!params.url) return '';
-    return typeof params.url === 'string'
+    const decoded = typeof params.url === 'string'
       ? decodeURIComponent(params.url)
       : params.url[0]
       ? decodeURIComponent(params.url[0])
       : '';
+    if (decoded === 'undefined' || decoded === 'null') return '';
+    return decoded;
   }, [params.url]);
 
   const channelTitle = useMemo(() => {
@@ -359,10 +361,10 @@ export function PlayerScreen(): React.JSX.Element {
   const effectiveChannelId = liveChannel ? liveChannel.id : channelId;
   const effectiveTitle = useMemo(() => {
     if (isSimulated247 && virtualLivePos?.currentEpisode) {
-      const chName = channelData?.name || channelData?.title || channelTitle || 'بث 24/7';
+      const chName = channelData?.name || (channelData as any)?.title || channelTitle || 'بث 24/7';
       return `${chName} • ${virtualLivePos.currentEpisode.title}`;
     }
-    return liveChannel ? liveChannel.name : (channelData?.name || channelData?.title || channelTitle);
+    return liveChannel ? liveChannel.name : (channelData?.name || (channelData as any)?.title || channelTitle);
   }, [isSimulated247, virtualLivePos, liveChannel, channelTitle, channelData]);
   const effectiveLogo = liveChannel ? (liveChannel.logo || '') : (channelData?.logo || channelLogo);
 
@@ -817,7 +819,7 @@ export function PlayerScreen(): React.JSX.Element {
       }
       return `https://www.youtube-nocookie.com/embed/${ytId}?start=${virtualLivePos.startAt}&autoplay=1&controls=0&rel=0&playsinline=1&enablejsapi=1&cc_load_policy=0&iv_load_policy=3`;
     }
-    let url = liveChannel ? liveChannel.streamUrl : rawStreamUrl;
+    let url = liveChannel ? (liveChannel.url || (liveChannel as any).streamUrl || rawStreamUrl) : rawStreamUrl;
     if (channelSources.length > 0 && channelSources[activeSourceIndex]) {
       url = channelSources[activeSourceIndex].url;
     }
@@ -1411,7 +1413,7 @@ export function PlayerScreen(): React.JSX.Element {
       {currentStreamUrl && !playbackError ? (
         <View
           style={[
-            StyleSheet.absoluteFillObject,
+            StyleSheet.absoluteFill,
             isSimulated247 && isAdPlaying && { opacity: 0, pointerEvents: 'none' },
           ]}
         >
@@ -1423,7 +1425,7 @@ export function PlayerScreen(): React.JSX.Element {
             selectedLevel={selectedHlsLevel}
             onLevelsLoaded={(levels) => setHlsLevels(levels)}
             onPlaybackStateChange={(state) => setPlaybackState(state)}
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             onBuffering={(buffering) => setIsBuffering(buffering)}
             onError={handlePlayerError}
             onEnded={handleEpisodeEnded}
@@ -1479,9 +1481,9 @@ export function PlayerScreen(): React.JSX.Element {
               setShowSideMenu(true);
             }
           }}
-          style={[StyleSheet.absoluteFillObject, { backgroundColor: 'transparent' }]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent' }]}
         >
-          <View style={[StyleSheet.absoluteFillObject, { backgroundColor: 'transparent' }]} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent' }]} />
         </Pressable>
       )}
 

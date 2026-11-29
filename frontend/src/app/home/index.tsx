@@ -273,7 +273,7 @@ export default function DashboardScreen(): React.JSX.Element {
         pathname: '/play/[id]',
         params: {
           id: channel.id,
-          url: encodeURIComponent(channel.streamUrl),
+          url: encodeURIComponent(channel.url || (channel as any).streamUrl || ''),
           title: encodeURIComponent(channel.name),
           logo: encodeURIComponent(channel.logo || ''),
           type: 'channel',
