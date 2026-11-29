@@ -250,109 +250,35 @@ export default function SimulatedChannelsScreen(): React.JSX.Element {
     },
   });
 
-  // عرض صف القناة في القائمة العمودية
+  const handleSelectChannel = useCallback(
+    (item: PublicSimulatedChannel, index: number) => {
+      setFocusedIndex(index);
+      setFocusedPane('channels');
+      handleOpenChannel(item);
+    },
+    [handleOpenChannel]
+  );
+
+  const handleFocusChannel = useCallback((index: number) => {
+    setFocusedIndex(index);
+  }, []);
+
+  // عرض صف القناة في القائمة العمودية عبر مكوّن معزول بـ React.memo
   const renderChannelRow = useCallback(
     ({ item, index }: { item: PublicSimulatedChannel; index: number }) => {
       const isFocused = focusedPane === 'channels' && focusedIndex === index;
-      const livePos = hasMounted ? getVirtualLivePosition(item?.episodes || [], item?.createdAt) : null;
-      const currentEp = livePos?.currentEpisode;
-
       return (
-        <Pressable
-          key={item?.id || `sim-row-${index}`}
-          hasTVPreferredFocus={focusedPane === 'channels' && (focusedIndex === index || (focusedIndex === -1 && index === 0))}
-          focusable={true}
-          accessible={true}
-          onPress={() => {
-            setFocusedIndex(index);
-            setFocusedPane('channels');
-            handleOpenChannel(item);
-          }}
-          style={({ focused }) => [
-            styles.channelRow,
-            (isFocused || focused) && styles.focusHighlight,
-          ]}
-        >
-          {({ focused }) => {
-            const itemFocused = isFocused || focused;
-            return (
-              <View style={styles.channelRowInner}>
-                {/* 1. الجانب الأيمن (البداية RTL): شعار القناة */}
-                <View style={[styles.logoContainer, itemFocused && styles.logoContainerFocused]}>
-                  <ChannelLogo
-                    uri={item?.logo || ''}
-                    name={item?.name || 'قناة 24/7'}
-                    size={42}
-                    focused={itemFocused}
-                    style={styles.channelLogo}
-                  />
-                </View>
-
-                {/* 2. الوسط: بيانات القناة والمسلسل المعروض */}
-                <View style={styles.channelInfoCol}>
-                  {/* السطر الأول: اسم القناة + شارة مباشر + التصنيف */}
-                  <View style={styles.firstLineRow}>
-                    <Text
-                      style={[styles.channelName, itemFocused && styles.channelNameFocused]}
-                      numberOfLines={1}
-                    >
-                      {item.name}
-                    </Text>
-
-                    <View style={styles.liveBadge}>
-                      <View style={styles.liveDot} />
-                      <Text style={styles.liveBadgeText}>● مباشر</Text>
-                    </View>
-
-                    {item.category ? (
-                      <View style={styles.categoryBadge}>
-                        <Text style={styles.categoryBadgeText}>{item.category}</Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {/* السطر الثاني: الحلقة الحالية + إجمالي الحلقات في الدورة */}
-                  <View style={styles.secondLineRow}>
-                    <View style={styles.nowPlayingInline}>
-                      <MaterialIcons name="play-circle-outline" size={15} color="#38bdf8" />
-                      <Text style={styles.nowPlayingLabel}>يعرض الآن:</Text>
-                      <Text
-                        style={[styles.nowPlayingTitle, itemFocused && styles.nowPlayingTitleFocused]}
-                        numberOfLines={1}
-                      >
-                        {hasMounted && currentEp ? currentEp.title : 'بث متواصل 24/7'}
-                      </Text>
-                    </View>
-
-                    <View style={styles.dividerDot} />
-
-                    <View style={styles.cycleInfo}>
-                      <MaterialIcons name="queue" size={13} color="#64748b" />
-                      <Text style={styles.cycleText}>
-                        {item.episodes?.length || 0} حلقة في الدورة
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* 3. الجانب الأيسر (النهاية RTL): زر ومؤشر المشاهدة الآن */}
-                <View style={[styles.watchAction, itemFocused && styles.watchActionFocused]}>
-                  <Text style={[styles.watchActionText, itemFocused && styles.watchActionTextFocused]}>
-                    مشاهدة الآن
-                  </Text>
-                  <MaterialIcons
-                    name="play-arrow"
-                    size={18}
-                    color={itemFocused ? '#070b14' : '#f59e0b'}
-                  />
-                </View>
-              </View>
-            );
-          }}
-        </Pressable>
+        <SimulatedChannelRowItem
+          item={item}
+          index={index}
+          isFocused={isFocused}
+          hasMounted={hasMounted}
+          onSelect={handleSelectChannel}
+          onFocus={handleFocusChannel}
+        />
       );
     },
-    [focusedPane, focusedIndex, hasMounted, handleOpenChannel]
+    [focusedPane, focusedIndex, hasMounted, handleSelectChannel, handleFocusChannel]
   );
 
   return (
@@ -449,9 +375,10 @@ export default function SimulatedChannelsScreen(): React.JSX.Element {
           keyExtractor={(item, index) => item?.id || `sim-row-${index}`}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.channelsListContent}
-          initialNumToRender={15}
-          maxToRenderPerBatch={20}
-          windowSize={10}
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={3}
+          removeClippedSubviews={Platform.OS === 'android'}
           getItemLayout={(data, index) => ({
             length: 82,
             offset: 82 * index,
@@ -630,11 +557,15 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#f59e0b',
     backgroundColor: '#1e293b',
-    transform: [{ scale: 1.01 }],
-    shadowColor: '#f59e0b',
-    shadowOpacity: 0.4,
-    shadowRadius: 10,
-    elevation: 8,
+    ...(Platform.isTV
+      ? {}
+      : {
+          transform: [{ scale: 1.01 }],
+          shadowColor: '#f59e0b',
+          shadowOpacity: 0.4,
+          shadowRadius: 10,
+          elevation: 8,
+        }),
   },
   channelRowInner: {
     flexDirection: 'row',
@@ -780,3 +711,122 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 });
+
+interface SimulatedChannelRowItemProps {
+  item: PublicSimulatedChannel;
+  index: number;
+  isFocused: boolean;
+  hasMounted: boolean;
+  onSelect: (item: PublicSimulatedChannel, index: number) => void;
+  onFocus: (index: number) => void;
+}
+
+/**
+ * مكوّن صف القناة المعزول بـ React.memo لمنع إعادة رسم القائمة بالكامل عند حركة الريموت
+ */
+const SimulatedChannelRowItem = React.memo<SimulatedChannelRowItemProps>(
+  ({ item, index, isFocused, hasMounted, onSelect, onFocus }) => {
+    const livePos = hasMounted ? getVirtualLivePosition(item?.episodes || [], item?.createdAt) : null;
+    const currentEp = livePos?.currentEpisode;
+
+    return (
+      <Pressable
+        key={item?.id || `sim-row-${index}`}
+        hasTVPreferredFocus={isFocused}
+        focusable={true}
+        accessible={true}
+        onFocus={() => onFocus(index)}
+        onPress={() => onSelect(item, index)}
+        style={({ focused }) => [
+          styles.channelRow,
+          (isFocused || focused) && styles.focusHighlight,
+        ]}
+      >
+        {({ focused }) => {
+          const itemFocused = isFocused || focused;
+          return (
+            <View style={styles.channelRowInner}>
+              {/* 1. الجانب الأيمن (البداية RTL): شعار القناة */}
+              <View style={[styles.logoContainer, itemFocused && styles.logoContainerFocused]}>
+                <ChannelLogo
+                  uri={item?.logo || ''}
+                  name={item?.name || 'قناة 24/7'}
+                  size={42}
+                  focused={itemFocused}
+                  style={styles.channelLogo}
+                />
+              </View>
+
+              {/* 2. الوسط: بيانات القناة والمسلسل المعروض */}
+              <View style={styles.channelInfoCol}>
+                {/* السطر الأول: اسم القناة + شارة مباشر + التصنيف */}
+                <View style={styles.firstLineRow}>
+                  <Text
+                    style={[styles.channelName, itemFocused && styles.channelNameFocused]}
+                    numberOfLines={1}
+                  >
+                    {item.name}
+                  </Text>
+
+                  <View style={styles.liveBadge}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveBadgeText}>● مباشر</Text>
+                  </View>
+
+                  {item.category ? (
+                    <View style={styles.categoryBadge}>
+                      <Text style={styles.categoryBadgeText}>{item.category}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* السطر الثاني: الحلقة الحالية + إجمالي الحلقات في الدورة */}
+                <View style={styles.secondLineRow}>
+                  <View style={styles.nowPlayingInline}>
+                    <MaterialIcons name="play-circle-outline" size={15} color="#38bdf8" />
+                    <Text style={styles.nowPlayingLabel}>يعرض الآن:</Text>
+                    <Text
+                      style={[styles.nowPlayingTitle, itemFocused && styles.nowPlayingTitleFocused]}
+                      numberOfLines={1}
+                    >
+                      {hasMounted && currentEp ? currentEp.title : 'بث متواصل 24/7'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.dividerDot} />
+
+                  <View style={styles.cycleInfo}>
+                    <MaterialIcons name="queue" size={13} color="#64748b" />
+                    <Text style={styles.cycleText}>
+                      {item.episodes?.length || 0} حلقة في الدورة
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* 3. الجانب الأيسر (النهاية RTL): زر ومؤشر المشاهدة الآن */}
+              <View style={[styles.watchAction, itemFocused && styles.watchActionFocused]}>
+                <Text style={[styles.watchActionText, itemFocused && styles.watchActionTextFocused]}>
+                  مشاهدة الآن
+                </Text>
+                <MaterialIcons
+                  name="play-arrow"
+                  size={18}
+                  color={itemFocused ? '#070b14' : '#f59e0b'}
+                />
+              </View>
+            </View>
+          );
+        }}
+      </Pressable>
+    );
+  },
+  (prev, next) => {
+    return (
+      prev.item.id === next.item.id &&
+      prev.isFocused === next.isFocused &&
+      prev.hasMounted === next.hasMounted &&
+      prev.index === next.index
+    );
+  }
+);

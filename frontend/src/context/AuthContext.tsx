@@ -28,6 +28,7 @@ export interface AuthContextType {
   deviceName: string;
   isLoading: boolean;
   isAuthReady: boolean;
+  isAuthHydrated: boolean;
   activate: (code: string, deviceName?: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
@@ -444,6 +445,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         deviceName,
         isLoading,
         isAuthReady,
+        isAuthHydrated: isAuthReady,
         activate,
         logout,
         refreshAuth,

@@ -284,6 +284,22 @@ export default function DashboardScreen(): React.JSX.Element {
     [router, selectedGroup.name]
   );
 
+  const handleChannelPress = useCallback(
+    (item: MediaItem, index: number) => {
+      setFocusedChannelIndex(index);
+      setActivePane('channels');
+      handleOpenFullScreen(item);
+    },
+    [handleOpenFullScreen]
+  );
+
+  const handleChannelFocus = useCallback((index: number) => {
+    if (focusedChannelIndexRef.current !== index) {
+      focusedChannelIndexRef.current = index;
+      setFocusedChannelIndex(index);
+    }
+  }, []);
+
   // دوال التنقل بالأسهم والمفاتيح
   const handleArrowUp = useCallback(() => {
     if (activePane === 'sidebar') {
@@ -409,8 +425,8 @@ export default function DashboardScreen(): React.JSX.Element {
   });
 
   // حالة التحميل — نُرجئها خلف hasMounted لضمان أن أول ريندر على العميل
-  // يطابق ما أنتجه SSR (شجرة المحتوى الفارغة) وليس <ActivityIndicator>
-  if (hasMounted && isLoading) {
+  // يطابق ما أنتجه SSR، ولا نمنع العرض إذا كانت القنوات موجودة بالفعل في الكاش
+  if (hasMounted && isLoading && channels.length === 0) {
     return (
       <View style={styles.centerContainer}>
         <ActivityIndicator size="large" color="#38bdf8" />
@@ -438,6 +454,27 @@ export default function DashboardScreen(): React.JSX.Element {
       </View>
     );
   }
+
+  const renderChannelItem = useCallback(
+    ({ item, index }: { item: MediaItem; index: number }) => {
+      const isPreviewing = previewChannel?.id === item.id;
+      const isFav = Boolean(item?.id && favoriteIds.includes(item.id));
+      const isFocused = activePane === 'channels' && focusedChannelIndex === index;
+
+      return (
+        <ChannelRowItem
+          item={item}
+          index={index}
+          isPreviewing={isPreviewing}
+          isFav={isFav}
+          isFocused={isFocused}
+          onSelect={handleChannelPress}
+          onFocus={handleChannelFocus}
+        />
+      );
+    },
+    [previewChannel?.id, favoriteIds, activePane, focusedChannelIndex, handleChannelPress, handleChannelFocus]
+  );
 
   return (
     <View style={styles.mainContainer}>
@@ -623,9 +660,10 @@ export default function DashboardScreen(): React.JSX.Element {
                 keyExtractor={(item) => item.id}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingVertical: 4 }}
-                initialNumToRender={20}
-                maxToRenderPerBatch={25}
-                windowSize={15}
+                initialNumToRender={8}
+                maxToRenderPerBatch={6}
+                windowSize={3}
+                removeClippedSubviews={Platform.OS === 'android'}
                 getItemLayout={(data, index) => ({
                   length: 60,
                   offset: 60 * index,
@@ -637,86 +675,7 @@ export default function DashboardScreen(): React.JSX.Element {
                     animated: true,
                   });
                 }}
-                renderItem={({ item, index }) => {
-                  const isPreviewing = previewChannel?.id === item.id;
-                  const isFav = Boolean(item?.id && favoriteIds.includes(item.id));
-                  const channelNum = String(index + 1).padStart(3, '0');
-                  const isFocused = activePane === 'channels' && focusedChannelIndex === index;
-
-                  return (
-                    <Pressable
-                      hasTVPreferredFocus={activePane === 'channels' && (focusedChannelIndex === index || (focusedChannelIndex === -1 && index === 0))}
-                      focusable={true}
-                      accessible={true}
-                      onPress={() => {
-                        setFocusedChannelIndex(index);
-                        setActivePane('channels');
-                        handleOpenFullScreen(item);
-                      }}
-                      style={({ focused }) => [
-                        styles.channelRow,
-                        isPreviewing && styles.channelRowPreviewing,
-                        (isFocused || focused) && styles.focusHighlight,
-                      ]}
-                    >
-                      {({ focused }) => {
-                        const itemFocused = isFocused || focused;
-                        return (
-                          <View style={styles.channelRowContent}>
-                            {/* رقم القناة التسلسلي */}
-                            <Text style={[styles.channelNumber, itemFocused && styles.textFocused]}>
-                              {channelNum}
-                            </Text>
-
-                            {/* شعار القناة */}
-                            <View style={styles.logoContainer}>
-                              <ChannelLogo
-                                uri={item.logo}
-                                name={item.name}
-                                size={38}
-                                focused={itemFocused}
-                                style={styles.channelLogo}
-                              />
-                            </View>
-
-                            {/* اسم القناة */}
-                            <View style={{ flex: 1, paddingHorizontal: 6 }}>
-                              <Text
-                                style={[
-                                  styles.channelName,
-                                  isPreviewing && styles.channelNamePreviewing,
-                                  itemFocused && styles.textFocused,
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {item.name}
-                              </Text>
-                              {item.groupTitle && (
-                                <Text style={styles.channelCategorySmall} numberOfLines={1}>
-                                  {item.groupTitle}
-                                </Text>
-                              )}
-                            </View>
-
-                            {/* شارة التشغيل المباشر أو المفضلة */}
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                              {isPreviewing && (
-                                <View style={styles.nowPlayingBadge}>
-                                  <View style={styles.greenPulseDot} />
-                                  <Text style={styles.nowPlayingText}>يعمل الآن</Text>
-                                </View>
-                              )}
-
-                              {isFav && (
-                                <MaterialIcons name="star" size={16} color="#eab308" />
-                              )}
-                            </View>
-                          </View>
-                        );
-                      }}
-                    </Pressable>
-                  );
-                }}
+                renderItem={renderChannelItem}
               />
             )}
           </View>
@@ -1290,19 +1249,120 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
-  // نظام التركيز الموحد بالريموت (D-Pad Focus)
+  // نظام التركيز الموحد بالريموت (D-Pad Focus) - مخفف وخفيف جداً على أجهزة التلفاز لمنع بطء التنقل
   focusHighlight: {
     borderWidth: 2,
     borderColor: '#38bdf8',
     backgroundColor: '#1e293b',
-    transform: [{ scale: 1.02 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.6,
-    shadowRadius: 8,
-    elevation: 6,
+    ...(Platform.isTV
+      ? {}
+      : {
+          transform: [{ scale: 1.02 }],
+          shadowColor: '#38bdf8',
+          shadowOpacity: 0.6,
+          shadowRadius: 8,
+          elevation: 6,
+        }),
   },
   textFocused: {
     color: '#38bdf8',
     fontWeight: '800',
   },
 });
+
+interface ChannelRowItemProps {
+  item: MediaItem;
+  index: number;
+  isPreviewing: boolean;
+  isFav: boolean;
+  isFocused: boolean;
+  onSelect: (item: MediaItem, index: number) => void;
+  onFocus: (index: number) => void;
+}
+
+/**
+ * مكوّن سطر القناة المعزول بـ React.memo لمنع إعادة رسم القائمة بالكامل عند حركة الريموت
+ */
+const ChannelRowItem = React.memo<ChannelRowItemProps>(
+  ({ item, index, isPreviewing, isFav, isFocused, onSelect, onFocus }) => {
+    const channelNum = String(index + 1).padStart(3, '0');
+
+    return (
+      <Pressable
+        hasTVPreferredFocus={isFocused}
+        focusable={true}
+        accessible={true}
+        onFocus={() => onFocus(index)}
+        onPress={() => onSelect(item, index)}
+        style={({ focused }) => [
+          styles.channelRow,
+          isPreviewing && styles.channelRowPreviewing,
+          (isFocused || focused) && styles.focusHighlight,
+        ]}
+      >
+        {({ focused }) => {
+          const itemFocused = isFocused || focused;
+          return (
+            <View style={styles.channelRowContent}>
+              {/* رقم القناة التسلسلي */}
+              <Text style={[styles.channelNumber, itemFocused && styles.textFocused]}>
+                {channelNum}
+              </Text>
+
+              {/* شعار القناة */}
+              <View style={styles.logoContainer}>
+                <ChannelLogo
+                  uri={item.logo}
+                  name={item.name}
+                  size={38}
+                  focused={itemFocused}
+                  style={styles.channelLogo}
+                />
+              </View>
+
+              {/* اسم القناة */}
+              <View style={{ flex: 1, paddingHorizontal: 6 }}>
+                <Text
+                  style={[
+                    styles.channelName,
+                    isPreviewing && styles.channelNamePreviewing,
+                    itemFocused && styles.textFocused,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {item.name}
+                </Text>
+                {item.groupTitle && (
+                  <Text style={styles.channelCategorySmall} numberOfLines={1}>
+                    {item.groupTitle}
+                  </Text>
+                )}
+              </View>
+
+              {/* شارة التشغيل المباشر أو المفضلة */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {isPreviewing && (
+                  <View style={styles.nowPlayingBadge}>
+                    <View style={styles.greenPulseDot} />
+                    <Text style={styles.nowPlayingText}>يعمل الآن</Text>
+                  </View>
+                )}
+
+                {isFav && <MaterialIcons name="star" size={16} color="#eab308" />}
+              </View>
+            </View>
+          );
+        }}
+      </Pressable>
+    );
+  },
+  (prev, next) => {
+    return (
+      prev.item.id === next.item.id &&
+      prev.isPreviewing === next.isPreviewing &&
+      prev.isFav === next.isFav &&
+      prev.isFocused === next.isFocused &&
+      prev.index === next.index
+    );
+  }
+);

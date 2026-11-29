@@ -324,12 +324,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#1e293b',
     borderWidth: 2,
     borderColor: '#38bdf8',
-    transform: [{ scale: 1.04 }],
-    shadowColor: '#38bdf8',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.9,
-    shadowRadius: 12,
-    elevation: 8,
+    ...(Platform.isTV
+      ? {}
+      : {
+          transform: [{ scale: 1.04 }],
+          shadowColor: '#38bdf8',
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.9,
+          shadowRadius: 12,
+          elevation: 8,
+        }),
   },
   navItemInner: {
     flexDirection: 'row',

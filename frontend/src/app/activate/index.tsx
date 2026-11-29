@@ -21,8 +21,15 @@ import { useTVRemoteNavigation } from '../../hooks/useTVRemoteNavigation';
 export default function ActivateScreen(): React.JSX.Element {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { activate, deviceId, deviceName, activationCode } = useAuth();
+  const { activate, deviceId, deviceName, activationCode, token, isAuthReady } = useAuth();
   const { width } = useWindowDimensions();
+
+  // الانتقال الفوري والمباشر إلى الرئيسية إذا كان المستخدم مسجلاً مسبقاً ولديه رمز صالح
+  useEffect(() => {
+    if (isAuthReady && token) {
+      router.replace('/home');
+    }
+  }, [isAuthReady, token, router]);
 
   const defaultDeviceName = React.useMemo(() => {
     if (Platform.OS !== 'web') {
@@ -183,6 +190,26 @@ export default function ActivateScreen(): React.JSX.Element {
       // لا نرجع إذا كان غير مفعل
     },
   });
+
+  // أثناء استرجاع جلسة المستخدم أو إذا كان مسجلاً بالفعل، نعرض شاشة بداية نظيفة بدون وميض حقول الإدخال
+  if (!isAuthReady || (token && !errorMessage)) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: '#070b14',
+          justifyContent: 'center',
+          alignItems: 'center',
+        }}
+      >
+        <Image
+          source={require('../../../assets/icon.png')}
+          style={{ width: 100, height: 100, resizeMode: 'contain', marginBottom: 20 }}
+        />
+        <ActivityIndicator size="large" color="#0EA5E9" />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>

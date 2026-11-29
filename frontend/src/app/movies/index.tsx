@@ -1837,13 +1837,16 @@ const styles = StyleSheet.create({
   posterBoxFocused: {
     borderColor: '#38bdf8',
     borderWidth: 2.5,
-    transform: [{ scale: 1.07 }],
     zIndex: 10,
-    ...(Platform.OS === 'web'
+    ...(Platform.isTV
+      ? {}
+      : Platform.OS === 'web'
       ? ({
+          transform: [{ scale: 1.07 }],
           boxShadow: '0 0 24px rgba(56, 189, 248, 0.55)',
         } as any)
       : {
+          transform: [{ scale: 1.07 }],
           elevation: 10,
         }),
   },

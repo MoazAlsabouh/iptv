@@ -32,7 +32,7 @@ export default function LandingPage(): React.JSX.Element {
   const isTablet = mounted ? (width >= 640 && width < 960) : false;
   const isMobile = mounted ? width < 640 : true;
 
-  const { token } = useAuth();
+  const { token, isAuthReady } = useAuth();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string>(DEFAULT_DOWNLOAD_URL);
   const [versionName, setVersionName] = useState<string>(DEFAULT_VERSION_NAME);
@@ -50,27 +50,32 @@ export default function LandingPage(): React.JSX.Element {
       });
   }, []);
 
-  // تجاوز صفحة الهبوط فوراً في تطبيق الأندرويد/التلفاز الأصلي
+  // تجاوز صفحة الهبوط فوراً في تطبيق الأندرويد/التلفاز الأصلي بمجرد اكتمال قراءة التخزين المحلي
   useEffect(() => {
     if (Platform.OS !== 'web') {
+      if (!isAuthReady) return;
       if (token) {
         router.replace('/home');
       } else {
         router.replace('/activate');
       }
     }
-  }, [token, router]);
+  }, [token, isAuthReady, router]);
 
   if (Platform.OS !== 'web') {
     return (
       <View
         style={{
           flex: 1,
-          backgroundColor: '#0B1120',
+          backgroundColor: '#070b14',
           justifyContent: 'center',
           alignItems: 'center',
         }}
       >
+        <Image
+          source={require('../../assets/icon.png')}
+          style={{ width: 100, height: 100, resizeMode: 'contain', marginBottom: 20 }}
+        />
         <ActivityIndicator size="large" color="#0EA5E9" />
       </View>
     );

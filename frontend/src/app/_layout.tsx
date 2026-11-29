@@ -101,12 +101,12 @@ function NavigationGuard(): React.JSX.Element {
   useEffect(() => {
     // 1. التطبيقات الأصلية (أندرويد / Android TV): تجاوز صفحة الهبوط فوراً
     if (Platform.OS !== 'web') {
-      if (!isAuthReady || isLoading) return;
+      if (!isAuthReady) return;
       if (token) {
         if (rawExpoPath === '/' || rawExpoPath === '/activate') {
           router.replace('/home');
         }
-      } else {
+      } else if (!isLoading) {
         if (rawExpoPath === '/') {
           router.replace('/activate');
         }
@@ -116,7 +116,7 @@ function NavigationGuard(): React.JSX.Element {
 
     // 2. بيئة الويب (Web):
     // ننتظر حتى يكتمل الـ mount وتكتمل قراءة بيانات التوثيق من التخزين المحلي / الكوكيز
-    if (!isMounted || !isAuthReady || isLoading) return;
+    if (!isMounted || !isAuthReady) return;
 
     // المسارات العامة (صفحة الهبوط، الإدارة، الموزعين): لا نقوم بأي توجيه قسري
     if (isPublic) {
@@ -129,7 +129,7 @@ function NavigationGuard(): React.JSX.Element {
 
     // المسارات المحمية (/home, /movies, /simulated, إلخ):
     // إذا لم يتوفر اشتراك بعد اكتمال التحقق تماماً، نوجّهه لشاشة التفعيل حصراً
-    if (!token) {
+    if (!token && !isLoading) {
       router.replace('/activate');
     }
   }, [isMounted, isAuthReady, isLoading, token, isPublic, rawExpoPath, router]);
