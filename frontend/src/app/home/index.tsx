@@ -424,6 +424,27 @@ export default function DashboardScreen(): React.JSX.Element {
     },
   });
 
+  const renderChannelItem = useCallback(
+    ({ item, index }: { item: MediaItem; index: number }) => {
+      const isPreviewing = previewChannel?.id === item.id;
+      const isFav = Boolean(item?.id && favoriteIds.includes(item.id));
+      const isFocused = activePane === 'channels' && focusedChannelIndex === index;
+
+      return (
+        <ChannelRowItem
+          item={item}
+          index={index}
+          isPreviewing={isPreviewing}
+          isFav={isFav}
+          isFocused={isFocused}
+          onSelect={handleChannelPress}
+          onFocus={handleChannelFocus}
+        />
+      );
+    },
+    [previewChannel?.id, favoriteIds, activePane, focusedChannelIndex, handleChannelPress, handleChannelFocus]
+  );
+
   // حالة التحميل — نُرجئها خلف hasMounted لضمان أن أول ريندر على العميل
   // يطابق ما أنتجه SSR، ولا نمنع العرض إذا كانت القنوات موجودة بالفعل في الكاش
   if (hasMounted && isLoading && channels.length === 0) {
@@ -454,27 +475,6 @@ export default function DashboardScreen(): React.JSX.Element {
       </View>
     );
   }
-
-  const renderChannelItem = useCallback(
-    ({ item, index }: { item: MediaItem; index: number }) => {
-      const isPreviewing = previewChannel?.id === item.id;
-      const isFav = Boolean(item?.id && favoriteIds.includes(item.id));
-      const isFocused = activePane === 'channels' && focusedChannelIndex === index;
-
-      return (
-        <ChannelRowItem
-          item={item}
-          index={index}
-          isPreviewing={isPreviewing}
-          isFav={isFav}
-          isFocused={isFocused}
-          onSelect={handleChannelPress}
-          onFocus={handleChannelFocus}
-        />
-      );
-    },
-    [previewChannel?.id, favoriteIds, activePane, focusedChannelIndex, handleChannelPress, handleChannelFocus]
-  );
 
   return (
     <View style={styles.mainContainer}>
