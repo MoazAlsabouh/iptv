@@ -462,6 +462,7 @@ export function PlayerScreen(): React.JSX.Element {
 
   // مزامنة نوع القسم الفعلي بمجرد توفر navGroups (لمطابقة الشبكات/الدول/التصنيفات بدقة)
   useEffect(() => {
+    if (isSimulated247) return;
     if (!navGroups || navGroups.length === 0) return;
     const targetNorm = normalizeCat(activeCategoryName);
     if (!targetNorm || targetNorm === normalizeCat('جميع القنوات')) {
@@ -2387,7 +2388,14 @@ export function PlayerScreen(): React.JSX.Element {
             {/* رأس القائمة */}
             <View style={styles.sideMenuHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                {sideMenuLevel === 'channels' ? (
+                {isSimulated247 ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                    <MaterialIcons name="ondemand-video" size={20} color="#f59e0b" />
+                    <Text style={styles.sideMenuTitle} numberOfLines={1}>
+                      {channelTitle || 'بث 24/7'} ({simulatedEpisodes.length})
+                    </Text>
+                  </View>
+                ) : sideMenuLevel === 'channels' ? (
                   <Pressable
                     style={styles.backToCategoriesBtn}
                     onPress={() => {
@@ -2405,7 +2413,7 @@ export function PlayerScreen(): React.JSX.Element {
                   </View>
                 )}
 
-                {sideMenuLevel === 'channels' && (
+                {!isSimulated247 && sideMenuLevel === 'channels' && (
                   <Text style={styles.sideMenuSubTitle} numberOfLines={1}>
                     {activeCategoryName} ({activeChannelList.length})
                   </Text>
@@ -2420,8 +2428,95 @@ export function PlayerScreen(): React.JSX.Element {
               </Pressable>
             </View>
 
-            {/* المستوى 1: قائمة القنوات في القسم الحالي */}
-            {sideMenuLevel === 'channels' ? (
+            {/* المستوى 1: قائمة الحلقات لبث 24 أو قائمة القنوات في القسم الحالي */}
+            {isSimulated247 ? (
+              simulatedEpisodes.length === 0 ? (
+                <View style={{ padding: 24, alignItems: 'center', flex: 1 }}>
+                  <Text style={{ color: '#64748b', fontSize: 13 }}>لا توجد حلقات في هذه القناة</Text>
+                </View>
+              ) : (
+                <FlatList
+                  ref={drawerChannelsScrollRef}
+                  style={{ flex: 1 }}
+                  data={simulatedEpisodes}
+                  keyExtractor={(item, idx) => item.id || item.youtubeVideoId || String(idx)}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 60 }}
+                  onScrollBeginDrag={resetSideMenuTimer}
+                  windowSize={7}
+                  initialNumToRender={15}
+                  initialScrollIndex={
+                    virtualLivePos?.currentIndex !== undefined &&
+                    virtualLivePos.currentIndex >= 0 &&
+                    virtualLivePos.currentIndex < simulatedEpisodes.length
+                      ? virtualLivePos.currentIndex
+                      : undefined
+                  }
+                  getItemLayout={(_, index) => ({
+                    length: 60,
+                    offset: 60 * index,
+                    index,
+                  })}
+                  onScrollToIndexFailed={(info) => {
+                    drawerChannelsScrollRef.current?.scrollToOffset({
+                      offset: Math.max(0, info.index * 60),
+                      animated: false,
+                    });
+                  }}
+                  renderItem={({ item: ep, index: idx }) => {
+                    const isCurrent = virtualLivePos?.currentIndex === idx;
+                    const numStr = String(idx + 1).padStart(3, '0');
+
+                    return (
+                      <Pressable
+                        hasTVPreferredFocus={showSideMenu && isCurrent}
+                        focusable={true}
+                        accessible={true}
+                        style={({ focused }) => [
+                          styles.sideMenuChannelRow,
+                          isCurrent && styles.sideMenuChannelRowCurrent,
+                          focused && styles.sideMenuRowFocused,
+                        ]}
+                        onPress={() => {
+                          setVirtualLivePos({
+                            currentEpisode: ep,
+                            currentIndex: idx,
+                            offsetSeconds: 0,
+                            remainingSeconds: ep.durationSeconds || 0,
+                          });
+                          setShowSideMenu(false);
+                        }}
+                      >
+                        {({ focused }) => (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%' }}>
+                            <Text style={[styles.sideMenuChannelNum, focused && styles.textFocused]}>
+                              {numStr}
+                            </Text>
+                            <MaterialIcons
+                              name={isCurrent ? 'play-circle-filled' : 'play-circle-outline'}
+                              size={20}
+                              color={isCurrent ? '#10b981' : focused ? '#38bdf8' : '#64748b'}
+                              style={{ marginHorizontal: 8 }}
+                            />
+                            <Text
+                              style={[
+                                styles.sideMenuChannelName,
+                                isCurrent && { color: '#10b981', fontWeight: '800' },
+                                focused && styles.textFocused,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {ep.title || `حلقة ${idx + 1}`}
+                            </Text>
+                            {isCurrent && <View style={styles.sideMenuPlayingDot} />}
+                          </View>
+                        )}
+                      </Pressable>
+                    );
+                  }}
+                />
+              )
+            ) : sideMenuLevel === 'channels' ? (
               activeChannelList.length === 0 ? (
                 <View style={{ padding: 24, alignItems: 'center', flex: 1 }}>
                   <Text style={{ color: '#64748b', fontSize: 13 }}>لا توجد قنوات في هذا القسم</Text>
