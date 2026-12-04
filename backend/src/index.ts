@@ -7037,6 +7037,18 @@ export default {
       return handleRecheckGlobalChannels(env);
     }
     if (
+      (cleanPath === '/api/channels/report-broken' || url.pathname === '/api/channels/report-broken') &&
+      request.method === 'POST'
+    ) {
+      return handleReportBrokenArabicChannel(request, env);
+    }
+    if (
+      (cleanPath === '/api/admin/broken-arabic-channels' || url.pathname === '/api/admin/broken-arabic-channels') &&
+      request.method === 'GET'
+    ) {
+      return handleGetBrokenArabicChannels(env);
+    }
+    if (
       (cleanPath === '/api/global-channels' || url.pathname === '/api/global-channels') &&
       request.method === 'GET'
     ) {
@@ -7216,7 +7228,35 @@ export default {
 
         const moviesM3U = formatMoviesToM3U(movies);
 
-        const cleanChannels = channelsM3U.trim();
+        // استبعاد القنوات العربية التي تم التحقق من تعطلها 3 مرات من طرف السيرفر (status = 'hidden')
+        let filteredChannelsM3U = channelsM3U.trim();
+        try {
+          await ensureArabicChannelHealthTable(env);
+          const hiddenRows = await env.DB.prepare(
+            "SELECT url FROM arabic_channel_health WHERE status = 'hidden'"
+          ).all<{ url: string }>();
+          const hiddenUrls = new Set<string>(
+            (hiddenRows.results || []).map((r) => r.url).filter(Boolean)
+          );
+          if (hiddenUrls.size > 0) {
+            const lines = filteredChannelsM3U.split(/\r?\n/);
+            const keptLines: string[] = [];
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              if (line.startsWith('#EXTINF:') && i + 1 < lines.length) {
+                const nextLine = lines[i + 1].trim();
+                if (hiddenUrls.has(nextLine)) {
+                  i += 1; // تخطي سطر #EXTINF وسطره التالي (الرابط المخفي)
+                  continue;
+                }
+              }
+              keptLines.push(line);
+            }
+            filteredChannelsM3U = keptLines.join('\n');
+          }
+        } catch {}
+
+        const cleanChannels = filteredChannelsM3U;
         const finalM3U = moviesM3U.length > 0
           ? `${cleanChannels}\n${moviesM3U}`
           : cleanChannels;
@@ -7258,7 +7298,12 @@ export default {
   },
 
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(recheckBrokenGlobalChannels(env, 25));
+    ctx.waitUntil(
+      Promise.all([
+        recheckBrokenGlobalChannels(env, 25),
+        verifyReportedArabicChannels(env, 25),
+      ])
+    );
   },
 };
 
@@ -7592,6 +7637,160 @@ async function handleRecheckGlobalChannels(env: Env): Promise<Response> {
     });
   } catch (err: any) {
     return new Response(JSON.stringify({ ok: false, error: err?.message || 'Recheck failed' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+}
+
+async function ensureArabicChannelHealthTable(env: Env): Promise<void> {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS arabic_channel_health (
+      url TEXT PRIMARY KEY,
+      channel_id TEXT,
+      channel_name TEXT,
+      status TEXT NOT NULL DEFAULT 'reported',
+      user_reports INTEGER NOT NULL DEFAULT 1,
+      server_fail_count INTEGER NOT NULL DEFAULT 0,
+      last_reported_at INTEGER NOT NULL,
+      last_checked_at INTEGER NOT NULL DEFAULT 0
+    )`
+  ).run();
+}
+
+async function handleReportBrokenArabicChannel(request: Request, env: Env): Promise<Response> {
+  try {
+    const body = (await request.json().catch(() => ({}))) as {
+      url?: string;
+      channelId?: string;
+      channelName?: string;
+    };
+    const targetUrl = String(body?.url || '').trim();
+    if (!targetUrl || (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://'))) {
+      return new Response(JSON.stringify({ ok: false, error: 'Invalid URL' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+
+    const channelId = String(body?.channelId || '').trim();
+    const channelName = String(body?.channelName || '').trim();
+    const now = Date.now();
+
+    await ensureArabicChannelHealthTable(env);
+    await env.DB.prepare(
+      `INSERT INTO arabic_channel_health (url, channel_id, channel_name, status, user_reports, server_fail_count, last_reported_at, last_checked_at)
+       VALUES (?1, ?2, ?3, 'reported', 1, 0, ?4, 0)
+       ON CONFLICT(url) DO UPDATE SET
+         channel_id = CASE WHEN ?2 != '' THEN ?2 ELSE channel_id END,
+         channel_name = CASE WHEN ?3 != '' THEN ?3 ELSE channel_name END,
+         user_reports = user_reports + 1,
+         last_reported_at = ?4,
+         status = CASE WHEN status = 'working' THEN 'reported' ELSE status END`
+    )
+      .bind(targetUrl, channelId, channelName, now)
+      .run();
+
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  } catch (err: any) {
+    return new Response(JSON.stringify({ ok: false, error: err?.message || 'DB error' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+}
+
+async function verifyReportedArabicChannels(
+  env: Env,
+  limit: number = 25
+): Promise<{ checked: number; restored: number; hidden: number }> {
+  await ensureArabicChannelHealthTable(env);
+  const rows = await env.DB.prepare(
+    "SELECT url, server_fail_count FROM arabic_channel_health WHERE status IN ('reported', 'hidden') ORDER BY last_checked_at ASC LIMIT ?1"
+  )
+    .bind(limit)
+    .all<{ url: string; server_fail_count: number }>();
+
+  const candidates = (rows.results || []).filter((r) => Boolean(r?.url));
+  let restored = 0;
+  let hidden = 0;
+  const now = Date.now();
+
+  await Promise.all(
+    candidates.map(async (row) => {
+      const targetUrl = row.url;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      let isOk = false;
+
+      try {
+        let res = await fetch(targetUrl, {
+          method: 'HEAD',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
+        });
+        if (res.status === 405) {
+          res = await fetch(targetUrl, {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Telfazi-IPTV/1.0',
+              Range: 'bytes=0-0',
+            },
+          });
+        }
+        if (res.status === 200 || res.status === 206 || res.status === 302) {
+          isOk = true;
+        }
+      } catch {
+        isOk = false;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (isOk) {
+        restored += 1;
+        await env.DB.prepare(
+          "UPDATE arabic_channel_health SET status = 'working', server_fail_count = 0, user_reports = 0, last_checked_at = ?1 WHERE url = ?2"
+        )
+          .bind(now, targetUrl)
+          .run();
+      } else {
+        const nextFails = (row.server_fail_count || 0) + 1;
+        const nextStatus = nextFails >= 3 ? 'hidden' : 'reported';
+        if (nextStatus === 'hidden') hidden += 1;
+        await env.DB.prepare(
+          'UPDATE arabic_channel_health SET server_fail_count = ?1, status = ?2, last_checked_at = ?3 WHERE url = ?4'
+        )
+          .bind(nextFails, nextStatus, now, targetUrl)
+          .run();
+      }
+    })
+  );
+
+  return { checked: candidates.length, restored, hidden };
+}
+
+async function handleGetBrokenArabicChannels(env: Env): Promise<Response> {
+  try {
+    await ensureArabicChannelHealthTable(env);
+    const rows = await env.DB.prepare(
+      "SELECT channel_name, channel_id, url, status, user_reports, server_fail_count, last_checked_at FROM arabic_channel_health WHERE status IN ('reported', 'hidden') ORDER BY status DESC, server_fail_count DESC, user_reports DESC"
+    ).all();
+
+    return new Response(JSON.stringify({ channels: rows.results || [] }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err: any) {
+    return new Response(JSON.stringify({ error: err?.message || 'DB error', channels: [] }), {
       status: 500,
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
     });

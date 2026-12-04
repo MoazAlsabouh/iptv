@@ -1033,20 +1033,36 @@ export function PlayerScreen(): React.JSX.Element {
     }
   };
 
-  // إبلاغ صامت في الخلفية عند فشل تشغيل قناة عالمية (fire-and-forget)
+  // إبلاغ صامت في الخلفية عند فشل تشغيل قناة عالمية أو قناة عربية أساسية (fire-and-forget)
   const reportedBrokenUrlRef = useRef<string | null>(null);
   useEffect(() => {
-    if (params.isGlobal !== '1' || !playbackError || !currentStreamUrl) return;
+    if (!playbackError || !currentStreamUrl) return;
     if (reportedBrokenUrlRef.current === currentStreamUrl) return;
-    reportedBrokenUrlRef.current = currentStreamUrl;
 
-    removeBrokenGlobalChannel(params.langCode, currentStreamUrl);
-    fetch(`${BACKEND_BASE_URL}/api/global-channels/report-broken`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: currentStreamUrl }),
-    }).catch(() => {});
-  }, [params.isGlobal, params.langCode, playbackError, currentStreamUrl]);
+    if (params.isGlobal === '1') {
+      reportedBrokenUrlRef.current = currentStreamUrl;
+      removeBrokenGlobalChannel(params.langCode, currentStreamUrl);
+      fetch(`${BACKEND_BASE_URL}/api/global-channels/report-broken`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: currentStreamUrl }),
+      }).catch(() => {});
+      return;
+    }
+
+    if (params.type === 'channel' && !isSimulated247) {
+      reportedBrokenUrlRef.current = currentStreamUrl;
+      fetch(`${BACKEND_BASE_URL}/api/channels/report-broken`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: currentStreamUrl,
+          channelId,
+          channelName: channelTitle,
+        }),
+      }).catch(() => {});
+    }
+  }, [params.isGlobal, params.langCode, params.type, isSimulated247, playbackError, currentStreamUrl, channelId, channelTitle]);
 
   // التأكد من الخروج من ملء الشاشة عند تفكيك المشغل ومغادرته
   useEffect(() => {
