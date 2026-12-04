@@ -60,31 +60,43 @@ const LanguageRowItem = React.memo<LanguageRowProps>(
       accessible={true}
       onPress={() => onSelect(item)}
       style={({ focused }) => [
-        styles.langRow,
-        isSelected && styles.langRowSelected,
+        styles.groupItemRow,
+        isSelected && styles.groupItemRowSelected,
         focused && styles.focusHighlight,
       ]}
     >
       {({ focused }) => (
-        <View style={styles.langRowInner}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 10 }}>
           <MaterialIcons
             name="language"
             size={20}
             color={focused || isSelected ? '#38bdf8' : '#94a3b8'}
           />
-          <View style={{ flex: 1 }}>
+          <Text
+            style={[
+              styles.groupItemName,
+              isSelected && styles.groupItemNameSelected,
+              focused && styles.textFocused,
+            ]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {item.name}
+          </Text>
+          <View
+            style={[
+              styles.groupItemBadge,
+              isSelected && { backgroundColor: 'rgba(56, 189, 248, 0.25)' },
+              focused && { backgroundColor: '#38bdf8' },
+            ]}
+          >
             <Text
               style={[
-                styles.langName,
-                isSelected && styles.langNameSelected,
-                focused && styles.textFocused,
+                styles.groupItemBadgeText,
+                focused && { color: '#070b14', fontWeight: '800' },
               ]}
-              numberOfLines={1}
             >
-              {item.name}
-            </Text>
-            <Text style={styles.langNameEn} numberOfLines={1}>
-              {item.nameEn}
+              {item.code.toUpperCase()}
             </Text>
           </View>
         </View>
@@ -127,7 +139,7 @@ const GlobalChannelRowItem = React.memo<GlobalChannelRowProps>(
                 style={styles.channelLogo}
               />
             </View>
-            <View style={{ flex: 1, paddingHorizontal: 8 }}>
+            <View style={{ flex: 1, paddingHorizontal: 6 }}>
               <Text
                 style={[styles.channelName, focused && styles.textFocused]}
                 numberOfLines={1}
@@ -135,7 +147,7 @@ const GlobalChannelRowItem = React.memo<GlobalChannelRowProps>(
                 {item.name}
               </Text>
               {item.category ? (
-                <Text style={styles.channelCategory} numberOfLines={1}>
+                <Text style={styles.channelCategorySmall} numberOfLines={1}>
                   {item.category}
                 </Text>
               ) : null}
@@ -355,10 +367,10 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
             <View style={styles.columnHeader}>
               <Text style={styles.columnHeaderTitle}>القنوات العالمية</Text>
               <Text style={styles.columnHeaderSub}>اختر لغة البث ({filteredLanguages.length})</Text>
-              <View style={styles.langSearchBox}>
+              <View style={styles.searchBar}>
                 <MaterialIcons name="search" size={16} color="#94a3b8" />
                 <TextInput
-                  style={styles.langSearchInput}
+                  style={styles.searchInput}
                   placeholder="ابحث عن لغة..."
                   placeholderTextColor="#64748b"
                   value={langSearchQuery}
@@ -394,7 +406,7 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
                 </Text>
                 <Text style={styles.columnHeaderSub}>اضغط على أي قناة لبدء المشاهدة</Text>
               </View>
-              <View style={styles.searchBox}>
+              <View style={[styles.searchBar, { minWidth: 220, marginTop: 0 }]}>
                 <MaterialIcons name="search" size={18} color="#94a3b8" />
                 <TextInput
                   style={styles.searchInput}
@@ -530,7 +542,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   languagesColumn: {
-    width: '26%',
+    width: '24%',
     backgroundColor: '#0b1120',
     borderLeftWidth: 1,
     borderLeftColor: '#1e293b',
@@ -545,23 +557,24 @@ const styles = StyleSheet.create({
     borderBottomColor: '#1e293b',
     backgroundColor: '#0f172a',
   },
-  langSearchBox: {
+  searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1e293b',
+    backgroundColor: '#0b1120',
     borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    marginTop: 10,
-    gap: 6,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#1e293b',
+    paddingHorizontal: 10,
+    height: 36,
+    marginTop: 8,
+    gap: 6,
   },
-  langSearchInput: {
+  searchInput: {
     flex: 1,
     color: '#f8fafc',
     fontSize: 12,
-    paddingVertical: 2,
+    paddingVertical: 0,
+    textAlign: 'right',
   },
   channelsHeader: {
     padding: 14,
@@ -599,12 +612,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 16,
-    backgroundColor: '#1e293b',
+    backgroundColor: '#0f172a',
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#1e293b',
   },
   categoryChipActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
     borderColor: '#38bdf8',
   },
   categoryChipText: {
@@ -616,82 +629,70 @@ const styles = StyleSheet.create({
     color: '#38bdf8',
     fontWeight: '800',
   },
-  langRow: {
+  groupItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(30, 41, 59, 0.4)',
     borderRadius: 6,
-    marginHorizontal: 6,
-    marginVertical: 2,
+    marginHorizontal: 4,
+    marginVertical: 1,
   },
-  langRowSelected: {
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+  groupItemRowSelected: {
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
     borderColor: 'rgba(56, 189, 248, 0.35)',
     borderWidth: 1,
   },
-  langRowInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  langName: {
+  groupItemName: {
+    flex: 1,
     color: '#cbd5e1',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
-  langNameSelected: {
+  groupItemNameSelected: {
     color: '#38bdf8',
     fontWeight: '800',
   },
-  langNameEn: {
-    color: '#64748b',
-    fontSize: 11,
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  groupItemBadge: {
     backgroundColor: '#1e293b',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    minWidth: 220,
-    gap: 6,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  searchInput: {
-    flex: 1,
-    color: '#f8fafc',
-    fontSize: 13,
+    paddingHorizontal: 7,
     paddingVertical: 2,
+    borderRadius: 10,
+  },
+  groupItemBadgeText: {
+    color: '#94a3b8',
+    fontSize: 10,
+    fontWeight: '700',
   },
   channelRow: {
     height: 56,
-    marginVertical: 2,
-    marginHorizontal: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(30, 41, 59, 0.4)',
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#111827',
+    borderRadius: 8,
+    marginHorizontal: 6,
+    marginVertical: 2,
   },
   channelRowContent: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   channelNumber: {
+    width: 32,
     color: '#64748b',
     fontSize: 12,
     fontWeight: '700',
-    width: 34,
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
   logoContainer: {
     width: 42,
     height: 42,
     borderRadius: 8,
-    backgroundColor: '#1e293b',
+    backgroundColor: '#0f172a',
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
@@ -701,14 +702,14 @@ const styles = StyleSheet.create({
     height: 38,
   },
   channelName: {
-    color: '#f1f5f9',
-    fontSize: 14,
+    color: '#e2e8f0',
+    fontSize: 13,
     fontWeight: '700',
   },
-  channelCategory: {
+  channelCategorySmall: {
     color: '#64748b',
-    fontSize: 11,
-    marginTop: 2,
+    fontSize: 10,
+    marginTop: 1,
   },
   centerContainer: {
     flex: 1,
