@@ -5,6 +5,7 @@ import {
   TextInput,
   Pressable,
   FlatList,
+  ScrollView,
   ActivityIndicator,
   StyleSheet,
   useWindowDimensions,
@@ -14,20 +15,11 @@ import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ChannelLogo } from '../../components/ChannelLogo';
 import { BACKEND_BASE_URL } from '../../context/AuthContext';
-
-interface GlobalLanguage {
-  code: string;
-  name: string;
-  nameEn: string;
-}
-
-interface GlobalChannel {
-  id: string;
-  name: string;
-  logo: string;
-  url: string;
-  category: string;
-}
+import {
+  globalChannelsCache,
+  GlobalLanguage,
+  GlobalChannel,
+} from '../../utils/globalChannelsCache';
 
 const DEFAULT_LANGUAGES: GlobalLanguage[] = [
   { code: 'eng', name: 'الإنجليزية', nameEn: 'English' },
@@ -44,8 +36,16 @@ const DEFAULT_LANGUAGES: GlobalLanguage[] = [
   { code: 'fas', name: 'الفارسية', nameEn: 'Persian' },
 ];
 
-// كاش الذاكرة لقنوات كل لغة لتفادي إعادة التحميل عند التنقل بين اللغات
-const globalChannelsCache = new Map<string, GlobalChannel[]>();
+const CATEGORY_CHIPS: Array<{ id: string; label: string; keywords: string[] }> = [
+  { id: 'all', label: 'الكل', keywords: [] },
+  { id: 'news', label: 'أخبار', keywords: ['news'] },
+  { id: 'movies', label: 'أفلام', keywords: ['movie', 'movies', 'cinema', 'film'] },
+  { id: 'sports', label: 'رياضة', keywords: ['sport', 'sports'] },
+  { id: 'entertainment', label: 'ترفيه', keywords: ['entertainment', 'general', 'lifestyle'] },
+  { id: 'kids', label: 'أطفال', keywords: ['kids', 'children', 'animation', 'cartoon'] },
+  { id: 'documentary', label: 'وثائقيات', keywords: ['documentary', 'science', 'nature', 'history'] },
+  { id: 'music', label: 'موسيقى', keywords: ['music'] },
+];
 
 interface LanguageRowProps {
   item: GlobalLanguage;
@@ -163,7 +163,9 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
   const isWide = hasMounted ? width >= 900 : false;
 
   const [languages, setLanguages] = useState<GlobalLanguage[]>(DEFAULT_LANGUAGES);
+  const [langSearchQuery, setLangSearchQuery] = useState<string>('');
   const [selectedLang, setSelectedLang] = useState<GlobalLanguage>(DEFAULT_LANGUAGES[0]);
+  const [selectedCategoryChip, setSelectedCategoryChip] = useState<string>('all');
   const [channels, setChannels] = useState<GlobalChannel[]>(
     () => globalChannelsCache.get(DEFAULT_LANGUAGES[0].code) || []
   );
@@ -176,7 +178,7 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
 
   const channelsListRef = useRef<FlatList<GlobalChannel>>(null);
 
-  // جلب قائمة اللغات المدعومة من الخادم
+  // جلب قائمة اللغات المتاحة ديناميكياً من الخادم
   useEffect(() => {
     let active = true;
     fetch(`${BACKEND_BASE_URL}/api/global-channels/languages`)
@@ -229,15 +231,37 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
     };
   }, [selectedLang.code]);
 
+  const filteredLanguages = useMemo(() => {
+    const q = langSearchQuery.trim().toLowerCase();
+    if (!q) return languages;
+    return languages.filter(
+      (l) =>
+        (l.name || '').toLowerCase().includes(q) ||
+        (l.nameEn || '').toLowerCase().includes(q) ||
+        (l.code || '').toLowerCase().includes(q)
+    );
+  }, [languages, langSearchQuery]);
+
   const filteredChannels = useMemo(() => {
+    let list = channels;
+    if (selectedCategoryChip !== 'all') {
+      const chip = CATEGORY_CHIPS.find((c) => c.id === selectedCategoryChip);
+      if (chip && chip.keywords.length > 0) {
+        list = list.filter((ch) => {
+          const catLower = (ch.category || '').toLowerCase();
+          return chip.keywords.some((kw) => catLower.includes(kw));
+        });
+      }
+    }
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return channels;
-    return channels.filter((ch) => (ch.name || '').toLowerCase().includes(q));
-  }, [channels, searchQuery]);
+    if (!q) return list;
+    return list.filter((ch) => (ch.name || '').toLowerCase().includes(q));
+  }, [channels, selectedCategoryChip, searchQuery]);
 
   const handleSelectLanguage = useCallback(
     (lang: GlobalLanguage) => {
       setSelectedLang(lang);
+      setSelectedCategoryChip('all');
       setSearchQuery('');
       if (!isWide) setMobileTab('channels');
     },
@@ -255,10 +279,12 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
           logo: encodeURIComponent(channel.logo || ''),
           type: 'channel',
           category: encodeURIComponent(selectedLang.name),
+          isGlobal: '1',
+          langCode: selectedLang.code,
         },
       });
     },
-    [router, selectedLang.name]
+    [router, selectedLang.name, selectedLang.code]
   );
 
   const renderLanguageItem = useCallback(
@@ -298,7 +324,7 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
                 mobileTab === 'languages' && styles.mobileTabBtnTextActive,
               ]}
             >
-              اللغات ({languages.length})
+              اللغات ({filteredLanguages.length})
             </Text>
           </Pressable>
           <Pressable
@@ -328,10 +354,25 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
           <View style={[styles.languagesColumn, !isWide && styles.mobileColumnFull]}>
             <View style={styles.columnHeader}>
               <Text style={styles.columnHeaderTitle}>القنوات العالمية</Text>
-              <Text style={styles.columnHeaderSub}>اختر لغة البث ({languages.length})</Text>
+              <Text style={styles.columnHeaderSub}>اختر لغة البث ({filteredLanguages.length})</Text>
+              <View style={styles.langSearchBox}>
+                <MaterialIcons name="search" size={16} color="#94a3b8" />
+                <TextInput
+                  style={styles.langSearchInput}
+                  placeholder="ابحث عن لغة..."
+                  placeholderTextColor="#64748b"
+                  value={langSearchQuery}
+                  onChangeText={setLangSearchQuery}
+                />
+                {langSearchQuery.length > 0 && (
+                  <Pressable onPress={() => setLangSearchQuery('')}>
+                    <MaterialIcons name="close" size={16} color="#94a3b8" />
+                  </Pressable>
+                )}
+              </View>
             </View>
             <FlatList<GlobalLanguage>
-              data={languages}
+              data={filteredLanguages}
               keyExtractor={(item) => item.code}
               renderItem={renderLanguageItem}
               showsVerticalScrollIndicator={false}
@@ -368,6 +409,40 @@ export default function GlobalChannelsScreen(): React.JSX.Element {
                   </Pressable>
                 )}
               </View>
+            </View>
+
+            {/* شريط التصنيفات السريع */}
+            <View style={styles.categoryChipsWrapper}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryChipsContent}
+              >
+                {CATEGORY_CHIPS.map((chip) => {
+                  const isActive = selectedCategoryChip === chip.id;
+                  return (
+                    <Pressable
+                      key={chip.id}
+                      focusable={true}
+                      onPress={() => setSelectedCategoryChip(chip.id)}
+                      style={({ focused }) => [
+                        styles.categoryChip,
+                        isActive && styles.categoryChipActive,
+                        focused && styles.focusHighlight,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.categoryChipText,
+                          isActive && styles.categoryChipTextActive,
+                        ]}
+                      >
+                        {chip.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
 
             {isLoading ? (
@@ -470,6 +545,24 @@ const styles = StyleSheet.create({
     borderBottomColor: '#1e293b',
     backgroundColor: '#0f172a',
   },
+  langSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1e293b',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    marginTop: 10,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  langSearchInput: {
+    flex: 1,
+    color: '#f8fafc',
+    fontSize: 12,
+    paddingVertical: 2,
+  },
   channelsHeader: {
     padding: 14,
     borderBottomWidth: 1,
@@ -490,6 +583,38 @@ const styles = StyleSheet.create({
     color: '#64748b',
     fontSize: 11,
     marginTop: 2,
+  },
+  categoryChipsWrapper: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e293b',
+    backgroundColor: '#0b1120',
+    paddingVertical: 8,
+  },
+  categoryChipsContent: {
+    paddingHorizontal: 12,
+    gap: 8,
+    alignItems: 'center',
+  },
+  categoryChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  categoryChipActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    borderColor: '#38bdf8',
+  },
+  categoryChipText: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  categoryChipTextActive: {
+    color: '#38bdf8',
+    fontWeight: '800',
   },
   langRow: {
     paddingHorizontal: 14,

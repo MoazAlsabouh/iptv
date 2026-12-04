@@ -44,6 +44,8 @@ import {
   SimulatedAdRule,
 } from '../../utils/simulatedChannelStore';
 import { AdVideoPlayer } from '../../components/player/AdVideoPlayer';
+import { clearGlobalChannelsCache } from '../../utils/globalChannelsCache';
+import { BACKEND_BASE_URL } from '../../context/AuthContext';
 
 /**
  * شاشة مشغل الفيديو بتصميم ملء الشاشة الداكن والتحكم الكامل بالريموت كنترول.
@@ -70,6 +72,8 @@ export function PlayerScreen(): React.JSX.Element {
     originalLanguage?: string;
     episodes?: string;
     createdAt?: string;
+    isGlobal?: string;
+    langCode?: string;
   }>();
 
   const channelId = useMemo(() => {
@@ -1028,6 +1032,21 @@ export function PlayerScreen(): React.JSX.Element {
       router.replace('/home');
     }
   };
+
+  // إبلاغ صامت في الخلفية عند فشل تشغيل قناة عالمية (fire-and-forget)
+  const reportedBrokenUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (params.isGlobal !== '1' || !playbackError || !currentStreamUrl) return;
+    if (reportedBrokenUrlRef.current === currentStreamUrl) return;
+    reportedBrokenUrlRef.current = currentStreamUrl;
+
+    clearGlobalChannelsCache(params.langCode);
+    fetch(`${BACKEND_BASE_URL}/api/global-channels/report-broken`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: currentStreamUrl }),
+    }).catch(() => {});
+  }, [params.isGlobal, params.langCode, playbackError, currentStreamUrl]);
 
   // التأكد من الخروج من ملء الشاشة عند تفكيك المشغل ومغادرته
   useEffect(() => {
