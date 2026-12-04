@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   ScrollView,
+  FlatList,
   Platform,
   DeviceEventEmitter,
 } from 'react-native';
@@ -369,13 +370,24 @@ export function PlayerScreen(): React.JSX.Element {
   const effectiveLogo = liveChannel ? (liveChannel.logo || '') : (channelData?.logo || channelLogo);
 
   // 2. سياق القسم النشط للتنقل السريع (Zapping)
+  const normalizeCat = useCallback((val?: string) => (val || '').trim().toLowerCase(), []);
+
   const [activeCategoryName, setActiveCategoryName] = useState<string>(() => {
-    if (params.category) return decodeURIComponent(params.category);
+    if (params.category) {
+      const decoded = decodeURIComponent(params.category).trim();
+      if (decoded && decoded !== 'جميع القنوات') return decoded;
+    }
     return 'جميع القنوات';
   });
   const [activeCategoryType, setActiveCategoryType] = useState<
     'favorites' | 'all' | 'network' | 'country' | 'category'
-  >('all');
+  >(() => {
+    if (params.category) {
+      const decoded = decodeURIComponent(params.category).trim();
+      if (decoded && decoded !== 'جميع القنوات') return 'category';
+    }
+    return 'all';
+  });
 
   // 3. بناء قائمة المجموعات بشكل ديناميكي مرن (Dynamic Categories/Groups)
   const navGroups = useMemo(() => {
@@ -448,36 +460,53 @@ export function PlayerScreen(): React.JSX.Element {
     return list;
   }, [favoriteIds.length, totalChannels, channels.length, networks, countries, categories]);
 
+  // مزامنة نوع القسم الفعلي بمجرد توفر navGroups (لمطابقة الشبكات/الدول/التصنيفات بدقة)
+  useEffect(() => {
+    if (!navGroups || navGroups.length === 0) return;
+    const targetNorm = normalizeCat(activeCategoryName);
+    if (!targetNorm || targetNorm === normalizeCat('جميع القنوات')) {
+      if (activeCategoryType !== 'all') setActiveCategoryType('all');
+      if (activeCategoryName !== 'جميع القنوات') setActiveCategoryName('جميع القنوات');
+      return;
+    }
+    const matched = navGroups.find((g) => normalizeCat(g.name) === targetNorm);
+    if (matched) {
+      if (activeCategoryType !== matched.type) setActiveCategoryType(matched.type);
+      if (activeCategoryName !== matched.name) setActiveCategoryName(matched.name);
+    } else if (channels.length > 0) {
+      // إذا لم يتطابق مع أي تصنيف، نعرض جميع القنوات بعنوان واضح
+      setActiveCategoryName('جميع القنوات');
+      setActiveCategoryType('all');
+    }
+  }, [navGroups, channels.length, activeCategoryName, activeCategoryType, normalizeCat]);
+
   // 4. قنوات القسم النشط للـ Zapping
   const activeChannelList = useMemo<MediaItem[]>(() => {
     if (!channels || channels.length === 0) return [];
+    const targetNorm = normalizeCat(activeCategoryName);
 
     if (activeCategoryType === 'favorites') {
       return channels.filter((ch) => ch?.id && favoriteIds.includes(ch.id));
     }
-    if (activeCategoryType === 'all') {
+    if (activeCategoryType === 'all' || !targetNorm || targetNorm === normalizeCat('جميع القنوات')) {
       return channels;
     }
     if (activeCategoryType === 'network') {
-      const net = networks.find((n) => n.name === activeCategoryName);
+      const net = networks.find((n) => normalizeCat(n.name) === targetNorm);
       return net ? net.channels : [];
     }
     if (activeCategoryType === 'country') {
       return channels.filter(
-        (ch) => (ch.country ? ch.country.trim() : 'قنوات عامة') === activeCategoryName
+        (ch) => normalizeCat(ch.country || 'قنوات عامة') === targetNorm
       );
     }
     if (activeCategoryType === 'category') {
       return channels.filter(
-        (ch) => (ch.groupTitle ? ch.groupTitle.trim() : 'قنوات عامة ومنوعة') === activeCategoryName
+        (ch) => normalizeCat(ch.groupTitle || 'قنوات عامة ومنوعة') === targetNorm
       );
     }
-    const byGroup = channels.filter(
-      (ch) => ch.groupTitle && ch.groupTitle.trim() === activeCategoryName
-    );
-    if (byGroup.length > 0) return byGroup;
     return channels;
-  }, [channels, networks, activeCategoryType, activeCategoryName, favoriteIds]);
+  }, [channels, networks, activeCategoryType, activeCategoryName, favoriteIds, normalizeCat]);
 
   // 5. شريط معلومات التبديل السريع (Zapping Banner)
   const [zapBanner, setZapBanner] = useState<{
@@ -1001,23 +1030,25 @@ export function PlayerScreen(): React.JSX.Element {
   // تمرير تلقائي للقائمة المنبثقة ليبقى العنصر المحدد دائماً في منتصف المساحة المرئية
   useEffect(() => {
     if (showSideMenu && !isVod) {
-      const ITEM_HEIGHT = 56;
-      const CONTAINER_HEIGHT = 520;
-      if (sideMenuLevel === 'channels' && focusedDrawerChannelIndex >= 0) {
-        const targetY = Math.max(0, focusedDrawerChannelIndex * ITEM_HEIGHT - CONTAINER_HEIGHT / 2);
-        drawerChannelsScrollRef.current?.scrollTo({
-          y: targetY,
-          animated: true,
-        });
+      if (sideMenuLevel === 'channels' && focusedDrawerChannelIndex >= 0 && focusedDrawerChannelIndex < activeChannelList.length) {
+        try {
+          drawerChannelsScrollRef.current?.scrollToIndex({
+            index: focusedDrawerChannelIndex,
+            animated: false,
+            viewPosition: 0.5,
+          });
+        } catch {}
       } else if (sideMenuLevel === 'categories' && focusedDrawerCategoryIndex >= 0) {
+        const ITEM_HEIGHT = 56;
+        const CONTAINER_HEIGHT = 520;
         const targetY = Math.max(0, focusedDrawerCategoryIndex * ITEM_HEIGHT - CONTAINER_HEIGHT / 2);
         drawerCategoriesScrollRef.current?.scrollTo({
           y: targetY,
-          animated: true,
+          animated: false,
         });
       }
     }
-  }, [showSideMenu, sideMenuLevel, focusedDrawerChannelIndex, focusedDrawerCategoryIndex, isVod]);
+  }, [showSideMenu, sideMenuLevel, focusedDrawerChannelIndex, focusedDrawerCategoryIndex, activeChannelList.length, isVod]);
 
   // دوال التحكم بالريموت داخل القائمة المنبثقة
   const handleDrawerArrowUp = useCallback(() => {
@@ -2391,26 +2422,44 @@ export function PlayerScreen(): React.JSX.Element {
 
             {/* المستوى 1: قائمة القنوات في القسم الحالي */}
             {sideMenuLevel === 'channels' ? (
-              <ScrollView
-                ref={drawerChannelsScrollRef}
-                style={{ flex: 1 }}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingBottom: 60 }}
-                onScrollBeginDrag={resetSideMenuTimer}
-              >
-                {activeChannelList.length === 0 ? (
-                  <View style={{ padding: 24, alignItems: 'center' }}>
-                    <Text style={{ color: '#64748b', fontSize: 13 }}>لا توجد قنوات في هذا القسم</Text>
-                  </View>
-                ) : (
-                  activeChannelList.map((ch, idx) => {
+              activeChannelList.length === 0 ? (
+                <View style={{ padding: 24, alignItems: 'center', flex: 1 }}>
+                  <Text style={{ color: '#64748b', fontSize: 13 }}>لا توجد قنوات في هذا القسم</Text>
+                </View>
+              ) : (
+                <FlatList<MediaItem>
+                  ref={drawerChannelsScrollRef}
+                  style={{ flex: 1 }}
+                  data={activeChannelList}
+                  keyExtractor={(item) => item.id}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 60 }}
+                  onScrollBeginDrag={resetSideMenuTimer}
+                  windowSize={7}
+                  initialNumToRender={15}
+                  initialScrollIndex={
+                    focusedDrawerChannelIndex >= 0 && focusedDrawerChannelIndex < activeChannelList.length
+                      ? focusedDrawerChannelIndex
+                      : undefined
+                  }
+                  getItemLayout={(_, index) => ({
+                    length: 60,
+                    offset: 60 * index,
+                    index,
+                  })}
+                  onScrollToIndexFailed={(info) => {
+                    drawerChannelsScrollRef.current?.scrollToOffset({
+                      offset: Math.max(0, info.index * 60),
+                      animated: false,
+                    });
+                  }}
+                  renderItem={({ item: ch, index: idx }) => {
                     const isCurrent = ch.id === effectiveChannelId;
                     const isDrawerFocused = focusedDrawerChannelIndex === idx;
                     const numStr = String(idx + 1).padStart(3, '0');
 
                     return (
                       <Pressable
-                        key={ch.id}
                         hasTVPreferredFocus={
                           showSideMenu &&
                           sideMenuLevel === 'channels' &&
@@ -2465,9 +2514,9 @@ export function PlayerScreen(): React.JSX.Element {
                         }}
                       </Pressable>
                     );
-                  })
-                )}
-              </ScrollView>
+                  }}
+                />
+              )
             ) : (
               /* المستوى 2: قائمة الأقسام والبلدان والسلاسل */
               <ScrollView
@@ -3141,7 +3190,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#1e293b',
   },
   sideMenuChannelRow: {
-    height: 52,
+    height: 56,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
