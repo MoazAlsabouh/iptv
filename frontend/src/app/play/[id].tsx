@@ -88,6 +88,33 @@ export function PlayerScreen(): React.JSX.Element {
   });
 
   const [simulatedEpisodes, setSimulatedEpisodes] = useState<VirtualLiveEpisode[]>([]);
+  const [simulatedChannelsList, setSimulatedChannelsList] = useState<any[]>([]);
+
+  // جلب قائمة قنوات بث 24/7 للعرض في القائمة الجانبية
+  useEffect(() => {
+    if (!isSimulated247) return;
+    let isMounted = true;
+    const fetchAllSimulated = async () => {
+      try {
+        const res = await fetch('https://iptv-backend.moaznsm.workers.dev/api/simulated-channels?t=' + Date.now(), {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const rawChannels = data?.channels ?? data?.simulatedChannels ?? (Array.isArray(data) ? data : []);
+          if (isMounted && Array.isArray(rawChannels)) {
+            setSimulatedChannelsList(rawChannels);
+          }
+        }
+      } catch (err) {
+        console.warn('[PlayerScreen] Failed to fetch simulated channels list:', err);
+      }
+    };
+    fetchAllSimulated();
+    return () => {
+      isMounted = false;
+    };
+  }, [isSimulated247]);
 
   // نهيئ الموضع بـ null لمنع أي اختلاف في Date.now() بين SSR والمتصفح تفادياً لخطأ Hydration mismatch (#418)
   const [virtualLivePos, setVirtualLivePos] = useState<VirtualLivePosition | null>(null);
@@ -2392,7 +2419,7 @@ export function PlayerScreen(): React.JSX.Element {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
                     <MaterialIcons name="ondemand-video" size={20} color="#f59e0b" />
                     <Text style={styles.sideMenuTitle} numberOfLines={1}>
-                      {channelTitle || 'بث 24/7'} ({simulatedEpisodes.length})
+                      قنوات بث 24/7 ({simulatedChannelsList.length})
                     </Text>
                   </View>
                 ) : sideMenuLevel === 'channels' ? (
@@ -2428,30 +2455,27 @@ export function PlayerScreen(): React.JSX.Element {
               </Pressable>
             </View>
 
-            {/* المستوى 1: قائمة الحلقات لبث 24 أو قائمة القنوات في القسم الحالي */}
+            {/* المستوى 1: قائمة قنوات بث 24/7 أو قائمة القنوات المباشرة */}
             {isSimulated247 ? (
-              simulatedEpisodes.length === 0 ? (
+              simulatedChannelsList.length === 0 ? (
                 <View style={{ padding: 24, alignItems: 'center', flex: 1 }}>
-                  <Text style={{ color: '#64748b', fontSize: 13 }}>لا توجد حلقات في هذه القناة</Text>
+                  <Text style={{ color: '#64748b', fontSize: 13 }}>لا توجد قنوات بث 24/7 متاحة</Text>
                 </View>
               ) : (
                 <FlatList
                   ref={drawerChannelsScrollRef}
                   style={{ flex: 1 }}
-                  data={simulatedEpisodes}
-                  keyExtractor={(item, idx) => item.id || item.youtubeVideoId || String(idx)}
+                  data={simulatedChannelsList}
+                  keyExtractor={(item, idx) => item.id || String(idx)}
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={{ paddingBottom: 60 }}
                   onScrollBeginDrag={resetSideMenuTimer}
                   windowSize={7}
                   initialNumToRender={15}
-                  initialScrollIndex={
-                    virtualLivePos?.currentIndex !== undefined &&
-                    virtualLivePos.currentIndex >= 0 &&
-                    virtualLivePos.currentIndex < simulatedEpisodes.length
-                      ? virtualLivePos.currentIndex
-                      : undefined
-                  }
+                  initialScrollIndex={(() => {
+                    const activeIdx = simulatedChannelsList.findIndex((c) => c.id === channelId);
+                    return activeIdx >= 0 ? activeIdx : undefined;
+                  })()}
                   getItemLayout={(_, index) => ({
                     length: 60,
                     offset: 60 * index,
@@ -2463,8 +2487,8 @@ export function PlayerScreen(): React.JSX.Element {
                       animated: false,
                     });
                   }}
-                  renderItem={({ item: ep, index: idx }) => {
-                    const isCurrent = virtualLivePos?.currentIndex === idx;
+                  renderItem={({ item: ch, index: idx }) => {
+                    const isCurrent = ch.id === channelId;
                     const numStr = String(idx + 1).padStart(3, '0');
 
                     return (
@@ -2478,13 +2502,23 @@ export function PlayerScreen(): React.JSX.Element {
                           focused && styles.sideMenuRowFocused,
                         ]}
                         onPress={() => {
-                          setVirtualLivePos({
-                            currentEpisode: ep,
-                            currentIndex: idx,
-                            offsetSeconds: 0,
-                            remainingSeconds: ep.durationSeconds || 0,
+                          setActiveSimulatedChannel({
+                            id: ch.id,
+                            name: ch.name,
+                            logo: ch.logo || '',
+                            category: ch.category || 'مسلسلات 24/7',
+                            episodes: ch.episodes || [],
+                            createdAt: ch.createdAt ? String(ch.createdAt) : (ch.created_at ? String(ch.created_at) : ''),
+                            adRules: ch.adRules || [],
                           });
                           setShowSideMenu(false);
+                          router.replace({
+                            pathname: '/play/[id]',
+                            params: {
+                              id: ch.id,
+                              type: 'simulated247',
+                            },
+                          });
                         }}
                       >
                         {({ focused }) => (
@@ -2492,12 +2526,14 @@ export function PlayerScreen(): React.JSX.Element {
                             <Text style={[styles.sideMenuChannelNum, focused && styles.textFocused]}>
                               {numStr}
                             </Text>
-                            <MaterialIcons
-                              name={isCurrent ? 'play-circle-filled' : 'play-circle-outline'}
-                              size={20}
-                              color={isCurrent ? '#10b981' : focused ? '#38bdf8' : '#64748b'}
-                              style={{ marginHorizontal: 8 }}
-                            />
+                            <View style={styles.sideMenuLogoBox}>
+                              <ChannelLogo
+                                uri={ch.logo || ''}
+                                name={ch.name}
+                                size={32}
+                                focused={focused}
+                              />
+                            </View>
                             <Text
                               style={[
                                 styles.sideMenuChannelName,
@@ -2506,7 +2542,7 @@ export function PlayerScreen(): React.JSX.Element {
                               ]}
                               numberOfLines={1}
                             >
-                              {ep.title || `حلقة ${idx + 1}`}
+                              {ch.name}
                             </Text>
                             {isCurrent && <View style={styles.sideMenuPlayingDot} />}
                           </View>
