@@ -7256,6 +7256,10 @@ export default {
       },
     });
   },
+
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(recheckBrokenGlobalChannels(env, 25));
+  },
 };
 
 const PRIORITY_LANG_CODES = [
@@ -7277,13 +7281,41 @@ async function handleGetGlobalLanguages(request: Request): Promise<Response> {
   }
 
   let rawLangs: Array<{ code: string; name: string }> = [];
+  const langCountMap = new Map<string, number>();
+
   try {
-    const res = await fetch('https://iptv-org.github.io/api/languages.json', {
-      headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
-    });
-    if (res.ok) {
-      const json = (await res.json()) as any;
+    const [langsRes, m3uRes] = await Promise.all([
+      fetch('https://iptv-org.github.io/api/languages.json', {
+        headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
+      }),
+      fetch('https://iptv-org.github.io/iptv/index.language.m3u', {
+        headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
+      }),
+    ]);
+
+    if (langsRes.ok) {
+      const json = (await langsRes.json()) as any;
       if (Array.isArray(json)) rawLangs = json;
+    }
+
+    if (m3uRes.ok) {
+      const m3uText = await m3uRes.text();
+      const lines = m3uText.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line.startsWith('#EXTINF:')) continue;
+        const groupMatch = line.match(/group-title="([^"]*)"/i);
+        if (groupMatch && groupMatch[1]) {
+          // قد يحتوي group-title على أكثر من لغة مفصولة بفاصلة منقوطة
+          const parts = groupMatch[1].split(';');
+          for (const part of parts) {
+            const key = part.trim().toLowerCase();
+            if (key) {
+              langCountMap.set(key, (langCountMap.get(key) || 0) + 1);
+            }
+          }
+        }
+      }
     }
   } catch {}
 
@@ -7297,6 +7329,7 @@ async function handleGetGlobalLanguages(request: Request): Promise<Response> {
     .map((l) => {
       const code = String(l.code).trim().toLowerCase();
       const nameEn = String(l.name || code).trim();
+      const count = langCountMap.get(nameEn.toLowerCase()) || 0;
       let nameAr = nameEn;
       if (displayNames) {
         try {
@@ -7306,8 +7339,9 @@ async function handleGetGlobalLanguages(request: Request): Promise<Response> {
           }
         } catch {}
       }
-      return { code, name: nameAr, nameEn };
-    });
+      return { code, name: nameAr, nameEn, count };
+    })
+    .filter((l) => l.count > 0);
 
   languages.sort((a, b) => {
     const idxA = PRIORITY_LANG_CODES.indexOf(a.code);
@@ -7342,35 +7376,95 @@ async function handleGetGlobalChannels(request: Request, url: URL, env: Env): Pr
     });
   }
 
-  const cache = (caches as any).default as Cache;
-  const cacheKey = new Request(url.toString(), { method: 'GET' });
-  const cachedRes = await cache.match(cacheKey);
-  if (cachedRes) {
-    return cachedRes;
-  }
-
   try {
-    const m3uUrl = `https://iptv-org.github.io/iptv/languages/${lang}.m3u`;
-    const res = await fetch(m3uUrl, {
-      headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
-    });
-    if (res.status === 404) {
-      return new Response(JSON.stringify({ lang, count: 0, channels: [] }), {
+    const cache = (caches as any).default as Cache;
+    const rawCacheKey = new Request(`https://global-raw.internal/${lang}`, { method: 'GET' });
+    let rawChannels: Array<{
+      id: string;
+      name: string;
+      logo: string;
+      url: string;
+      category: string;
+    }> | null = null;
+
+    const cachedRawRes = await cache.match(rawCacheKey);
+    if (cachedRawRes) {
+      const cachedJson = (await cachedRawRes.json().catch(() => null)) as any;
+      if (Array.isArray(cachedJson?.channels)) {
+        rawChannels = cachedJson.channels;
+      }
+    }
+
+    if (!rawChannels) {
+      const m3uUrl = `https://iptv-org.github.io/iptv/languages/${lang}.m3u`;
+      const res = await fetch(m3uUrl, {
+        headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
+      });
+      if (res.status === 404) {
+        return new Response(JSON.stringify({ lang, count: 0, channels: [] }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+      if (!res.ok) {
+        return new Response(JSON.stringify({ error: `Upstream HTTP ${res.status}`, channels: [] }), {
+          status: 502,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+        });
+      }
+
+      const text = await res.text();
+      const lines = text.split(/\r?\n/);
+      rawChannels = [];
+
+      let currentMeta: { name: string; logo: string; category: string } | null = null;
+      let idx = 0;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+
+        if (line.startsWith('#EXTINF:')) {
+          const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+          const groupMatch = line.match(/group-title="([^"]*)"/i);
+          const commaIdx = line.lastIndexOf(',');
+          const name = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : 'قناة عالمية';
+
+          currentMeta = {
+            name: name || 'قناة عالمية',
+            logo: logoMatch ? logoMatch[1].trim() : '',
+            category: groupMatch ? groupMatch[1].trim() : '',
+          };
+        } else if (!line.startsWith('#') && currentMeta) {
+          if (line.startsWith('http://') || line.startsWith('https://')) {
+            idx += 1;
+            rawChannels.push({
+              id: `global_${lang}_${idx}`,
+              name: currentMeta.name,
+              logo: currentMeta.logo,
+              url: line,
+              category: currentMeta.category,
+            });
+          }
+          currentMeta = null;
+        }
+      }
+
+      const rawCacheResponse = new Response(JSON.stringify({ channels: rawChannels }), {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'public, max-age=21600',
         },
       });
-    }
-    if (!res.ok) {
-      return new Response(JSON.stringify({ error: `Upstream HTTP ${res.status}`, channels: [] }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
-      });
+      await cache.put(rawCacheKey, rawCacheResponse);
     }
 
+    // فلترة الروابط المعطّلة من D1 في كل طلب لضمان الاختفاء الفوري
     const brokenUrls = new Set<string>();
     try {
       await ensureGlobalChannelHealthTable(env);
@@ -7382,60 +7476,18 @@ async function handleGetGlobalChannels(request: Request, url: URL, env: Env): Pr
       }
     } catch {}
 
-    const text = await res.text();
-    const lines = text.split(/\r?\n/);
-    const channels: Array<{
-      id: string;
-      name: string;
-      logo: string;
-      url: string;
-      category: string;
-    }> = [];
+    const filteredChannels = brokenUrls.size > 0
+      ? rawChannels.filter((ch) => !brokenUrls.has(ch.url))
+      : rawChannels;
 
-    let currentMeta: { name: string; logo: string; category: string } | null = null;
-    let idx = 0;
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-
-      if (line.startsWith('#EXTINF:')) {
-        const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
-        const groupMatch = line.match(/group-title="([^"]*)"/i);
-        const commaIdx = line.lastIndexOf(',');
-        const name = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : 'قناة عالمية';
-
-        currentMeta = {
-          name: name || 'قناة عالمية',
-          logo: logoMatch ? logoMatch[1].trim() : '',
-          category: groupMatch ? groupMatch[1].trim() : '',
-        };
-      } else if (!line.startsWith('#') && currentMeta) {
-        if ((line.startsWith('http://') || line.startsWith('https://')) && !brokenUrls.has(line)) {
-          idx += 1;
-          channels.push({
-            id: `global_${lang}_${idx}`,
-            name: currentMeta.name,
-            logo: currentMeta.logo,
-            url: line,
-            category: currentMeta.category,
-          });
-        }
-        currentMeta = null;
-      }
-    }
-
-    const response = new Response(JSON.stringify({ lang, count: channels.length, channels }), {
+    return new Response(JSON.stringify({ lang, count: filteredChannels.length, channels: filteredChannels }), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'public, max-age=21600',
+        'Cache-Control': 'no-store',
       },
     });
-
-    await cache.put(cacheKey, response.clone());
-    return response;
   } catch (err: any) {
     return new Response(JSON.stringify({ error: err?.message || 'Failed to fetch channels', channels: [] }), {
       status: 500,
@@ -7480,54 +7532,61 @@ async function handleReportBrokenGlobalChannel(request: Request, env: Env): Prom
   }
 }
 
-async function handleRecheckGlobalChannels(env: Env): Promise<Response> {
-  try {
-    await ensureGlobalChannelHealthTable(env);
-    const rows = await env.DB.prepare(
-      "SELECT url FROM global_channel_health WHERE status = 'broken' ORDER BY last_checked_at ASC LIMIT 20"
-    ).all<{ url: string }>();
+async function recheckBrokenGlobalChannels(env: Env, limit: number = 25): Promise<{ checked: number; restored: number }> {
+  await ensureGlobalChannelHealthTable(env);
+  const rows = await env.DB.prepare(
+    "SELECT url FROM global_channel_health WHERE status = 'broken' ORDER BY last_checked_at ASC LIMIT ?1"
+  )
+    .bind(limit)
+    .all<{ url: string }>();
 
-    const candidates = (rows.results || []).map((r) => r.url).filter(Boolean);
-    let restored = 0;
-    const now = Date.now();
+  const candidates = (rows.results || []).map((r) => r.url).filter(Boolean);
+  let restored = 0;
+  const now = Date.now();
 
-    await Promise.all(
-      candidates.map(async (targetUrl) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 3000);
-        try {
-          const res = await fetch(targetUrl, {
-            method: 'HEAD',
-            signal: controller.signal,
-            headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
-          });
-          if (res.status === 200) {
-            restored += 1;
-            await env.DB.prepare(
-              "UPDATE global_channel_health SET status = 'working', last_checked_at = ?1 WHERE url = ?2"
-            )
-              .bind(now, targetUrl)
-              .run();
-          } else {
-            await env.DB.prepare(
-              'UPDATE global_channel_health SET last_checked_at = ?1 WHERE url = ?2'
-            )
-              .bind(now, targetUrl)
-              .run();
-          }
-        } catch {
+  await Promise.all(
+    candidates.map(async (targetUrl) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        const res = await fetch(targetUrl, {
+          method: 'HEAD',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
+        });
+        if (res.status === 200 || res.status === 206 || res.status === 302) {
+          restored += 1;
+          await env.DB.prepare(
+            "UPDATE global_channel_health SET status = 'working', last_checked_at = ?1 WHERE url = ?2"
+          )
+            .bind(now, targetUrl)
+            .run();
+        } else {
           await env.DB.prepare(
             'UPDATE global_channel_health SET last_checked_at = ?1 WHERE url = ?2'
           )
             .bind(now, targetUrl)
             .run();
-        } finally {
-          clearTimeout(timer);
         }
-      })
-    );
+      } catch {
+        await env.DB.prepare(
+          'UPDATE global_channel_health SET last_checked_at = ?1 WHERE url = ?2'
+        )
+          .bind(now, targetUrl)
+          .run();
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
 
-    return new Response(JSON.stringify({ ok: true, checked: candidates.length, restored }), {
+  return { checked: candidates.length, restored };
+}
+
+async function handleRecheckGlobalChannels(env: Env): Promise<Response> {
+  try {
+    const result = await recheckBrokenGlobalChannels(env, 25);
+    return new Response(JSON.stringify({ ok: true, ...result }), {
       status: 200,
       headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
     });

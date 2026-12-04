@@ -44,7 +44,7 @@ import {
   SimulatedAdRule,
 } from '../../utils/simulatedChannelStore';
 import { AdVideoPlayer } from '../../components/player/AdVideoPlayer';
-import { clearGlobalChannelsCache } from '../../utils/globalChannelsCache';
+import { removeBrokenGlobalChannel } from '../../utils/globalChannelsCache';
 import { BACKEND_BASE_URL } from '../../context/AuthContext';
 
 /**
@@ -1040,7 +1040,7 @@ export function PlayerScreen(): React.JSX.Element {
     if (reportedBrokenUrlRef.current === currentStreamUrl) return;
     reportedBrokenUrlRef.current = currentStreamUrl;
 
-    clearGlobalChannelsCache(params.langCode);
+    removeBrokenGlobalChannel(params.langCode, currentStreamUrl);
     fetch(`${BACKEND_BASE_URL}/api/global-channels/report-broken`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
