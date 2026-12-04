@@ -7019,6 +7019,18 @@ export default {
       return handleGetPublicSimulatedChannels(env);
     }
     if (
+      (cleanPath === '/api/global-channels/languages' || url.pathname === '/api/global-channels/languages') &&
+      request.method === 'GET'
+    ) {
+      return handleGetGlobalLanguages();
+    }
+    if (
+      (cleanPath === '/api/global-channels' || url.pathname === '/api/global-channels') &&
+      request.method === 'GET'
+    ) {
+      return handleGetGlobalChannels(request, url);
+    }
+    if (
       (cleanPath === '/api/admin/youtube/playlist' || url.pathname === '/api/admin/youtube/playlist') &&
       request.method === 'POST'
     ) {
@@ -7233,3 +7245,119 @@ export default {
     });
   },
 };
+
+const GLOBAL_LANGUAGES = [
+  { code: 'eng', name: 'الإنجليزية', nameEn: 'English' },
+  { code: 'tur', name: 'التركية', nameEn: 'Turkish' },
+  { code: 'fra', name: 'الفرنسية', nameEn: 'French' },
+  { code: 'spa', name: 'الإسبانية', nameEn: 'Spanish' },
+  { code: 'deu', name: 'الألمانية', nameEn: 'German' },
+  { code: 'ita', name: 'الإيطالية', nameEn: 'Italian' },
+  { code: 'rus', name: 'الروسية', nameEn: 'Russian' },
+  { code: 'kor', name: 'الكورية', nameEn: 'Korean' },
+  { code: 'jpn', name: 'اليابانية', nameEn: 'Japanese' },
+  { code: 'hin', name: 'الهندية', nameEn: 'Hindi' },
+  { code: 'por', name: 'البرتغالية', nameEn: 'Portuguese' },
+  { code: 'fas', name: 'الفارسية', nameEn: 'Persian' },
+];
+
+function handleGetGlobalLanguages(): Response {
+  return new Response(JSON.stringify({ languages: GLOBAL_LANGUAGES }), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=86400',
+    },
+  });
+}
+
+async function handleGetGlobalChannels(request: Request, url: URL): Promise<Response> {
+  const lang = (url.searchParams.get('lang') || 'eng').trim().toLowerCase().replace(/[^a-z]/g, '');
+  if (!lang || lang.length < 2 || lang.length > 5) {
+    return new Response(JSON.stringify({ error: 'Invalid language code', channels: [] }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+
+  const cache = (caches as any).default as Cache;
+  const cacheKey = new Request(url.toString(), { method: 'GET' });
+  const cachedRes = await cache.match(cacheKey);
+  if (cachedRes) {
+    return cachedRes;
+  }
+
+  try {
+    const m3uUrl = `https://iptv-org.github.io/iptv/languages/${lang}.m3u`;
+    const res = await fetch(m3uUrl, {
+      headers: { 'User-Agent': 'Telfazi-IPTV/1.0' },
+    });
+    if (!res.ok) {
+      return new Response(JSON.stringify({ error: `Upstream HTTP ${res.status}`, channels: [] }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+
+    const text = await res.text();
+    const lines = text.split(/\r?\n/);
+    const channels: Array<{
+      id: string;
+      name: string;
+      logo: string;
+      url: string;
+      category: string;
+    }> = [];
+
+    let currentMeta: { name: string; logo: string; category: string } | null = null;
+    let idx = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+
+      if (line.startsWith('#EXTINF:')) {
+        const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+        const groupMatch = line.match(/group-title="([^"]*)"/i);
+        const commaIdx = line.lastIndexOf(',');
+        const name = commaIdx !== -1 ? line.slice(commaIdx + 1).trim() : 'قناة عالمية';
+
+        currentMeta = {
+          name: name || 'قناة عالمية',
+          logo: logoMatch ? logoMatch[1].trim() : '',
+          category: groupMatch ? groupMatch[1].trim() : '',
+        };
+      } else if (!line.startsWith('#') && currentMeta) {
+        if (line.startsWith('http://') || line.startsWith('https://')) {
+          idx += 1;
+          channels.push({
+            id: `global_${lang}_${idx}`,
+            name: currentMeta.name,
+            logo: currentMeta.logo,
+            url: line,
+            category: currentMeta.category,
+          });
+        }
+        currentMeta = null;
+      }
+    }
+
+    const response = new Response(JSON.stringify({ lang, count: channels.length, channels }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'public, max-age=21600',
+      },
+    });
+
+    await cache.put(cacheKey, response.clone());
+    return response;
+  } catch (err: any) {
+    return new Response(JSON.stringify({ error: err?.message || 'Failed to fetch channels', channels: [] }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+}
